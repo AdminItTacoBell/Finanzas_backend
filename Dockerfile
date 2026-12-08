@@ -12,8 +12,10 @@ RUN dotnet publish "Finanzas.Api/Finanzas.Api.csproj" -c Release -o /app/publish
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
+COPY infrastructure/certificates/rds-us-east-1-rsa2048-g1.crt /usr/local/share/ca-certificates/rds-us-east-1-rsa2048-g1.crt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 EXPOSE 8080
 ENV ASPNETCORE_HTTP_PORTS=8080

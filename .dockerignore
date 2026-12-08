@@ -6,5 +6,6 @@
 TestResults
 README.md
 docs
-infrastructure
+infrastructure/*
+!infrastructure/certificates/
 
