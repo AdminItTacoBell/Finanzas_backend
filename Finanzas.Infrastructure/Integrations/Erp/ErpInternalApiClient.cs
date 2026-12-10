@@ -22,14 +22,21 @@ public sealed class ErpInternalApiClient
         _logger = logger;
     }
 
-    public async Task<T?> GetAsync<T>(string relativePath, CancellationToken cancellationToken)
-        where T : class
+    public Task<T?> GetAsync<T>(string relativePath, CancellationToken cancellationToken) where T : class =>
+        SendAsync<T>(new HttpRequestMessage(HttpMethod.Get, relativePath), cancellationToken);
+
+    public Task<T?> PostAsync<T>(string relativePath, object data, CancellationToken cancellationToken) where T : class =>
+        SendAsync<T>(new HttpRequestMessage(HttpMethod.Post, relativePath) { Content = JsonContent.Create(data) }, cancellationToken);
+
+    private async Task<T?> SendAsync<T>(HttpRequestMessage request, CancellationToken cancellationToken) where T : class
     {
+        using var requestLifetime = request;
+        var relativePath = request.RequestUri?.OriginalString;
         try
         {
             using var response = await _httpClientFactory
                 .CreateClient(ErpHttpClientNames.InternalCatalogs)
-                .GetAsync(relativePath, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -48,7 +55,7 @@ public sealed class ErpInternalApiClient
 
             var envelope = await response.Content.ReadFromJsonAsync<ErpEnvelope<T>>(
                 cancellationToken: cancellationToken);
-            return envelope?.Data;
+            return envelope is { Success: true } ? envelope.Data : null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
