@@ -11,6 +11,56 @@ internal sealed partial class ChequesSql
 {
     private const int EstadoChequeAnulado = 1205;
 
+    public async Task<ChequeListado?> CrearAsync(EdicionCheque solicitud, ContextoOperacion contexto, CancellationToken ct)
+    {
+        var referencias = await ReferenciasAsync(ct);
+        await using var conexion = conexiones.CreateConnection();
+        await conexion.OpenAsync(ct);
+        await using var transaccion = await conexion.BeginTransactionAsync(ct);
+        var tipo = await conexion.ExecuteScalarAsync<string?>(new CommandDefinition("""
+            SELECT codigo FROM finanzas.TipoLiquidacion WHERE idTipoLiquidacion = @IdTipoLiquidacion AND estado = 1;
+            """, new { solicitud.IdTipoLiquidacion }, transaccion, cancellationToken: ct));
+        var ubicacion = referencias.Ubicacion.FirstOrDefault(x => x.IdUbicacion == solicitud.IdUbicacion && x.Estado == 1);
+        solicitud = NormalizarEdicion(solicitud, tipo, ubicacion);
+        await ValidarDatosChequeAsync(conexion, transaccion, 0, solicitud, tipo, ubicacion, referencias, ct);
+
+        var ahora = DateTime.UtcNow;
+        var vencimiento = solicitud.FechaVencimiento?.Date;
+        var plazo = tipo == "VIATICO_BODEGA" ? vencimiento?.AddDays(3) : vencimiento;
+        int id;
+        try
+        {
+            id = await conexion.ExecuteScalarAsync<int>(new CommandDefinition("""
+                INSERT finanzas.Cheque (idTipoLiquidacion,idUsuarioAsignado,idBanco,idUbicacion,numeroCheque,
+                    montoCheque,saldoActual,fechaAsignacion,fechaVencimiento,fechaLimiteRegistro,creadoPor,fechaCreado,idEstado,esReintegro)
+                OUTPUT INSERTED.idCheque
+                VALUES (@IdTipoLiquidacion,@IdUsuarioAsignado,@IdBanco,@IdUbicacion,@NumeroCheque,
+                    @MontoCheque,@MontoCheque,@FechaAsignacion,@Vencimiento,@Plazo,@UsuarioId,@Ahora,@Estado,@EsReintegro);
+                """, new { solicitud.IdTipoLiquidacion, solicitud.IdUsuarioAsignado, solicitud.IdBanco, solicitud.IdUbicacion,
+                    solicitud.NumeroCheque, solicitud.MontoCheque, FechaAsignacion = solicitud.FechaAsignacion.Date, Vencimiento = vencimiento,
+                    Plazo = plazo, contexto.UsuarioId, Ahora = ahora, Estado = EstadoChequeAsignado, EsReintegro = solicitud.EsReintegro ?? false },
+                transaccion, cancellationToken: ct));
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new EscrituraChequeInvalidaException("Ya existe un cheque registrado con ese número.");
+        }
+        var cheque = await LeerChequeParaEscrituraAsync(conexion, transaccion, id, ct)
+            ?? throw new ExternalServiceUnavailableException("No fue posible recuperar el cheque creado.");
+        var estado = new
+        {
+            cheque.IdCheque, cheque.IdTipoLiquidacion, cheque.IdUsuarioAsignado, cheque.IdBanco, cheque.IdUbicacion, cheque.NumeroCheque,
+            cheque.EsReintegro, cheque.MontoCheque, cheque.SaldoActual, cheque.FechaAsignacion, cheque.FechaVencimiento, cheque.FechaLimiteRegistro,
+            cheque.IdEstado, cheque.CreadoPor, cheque.FechaCreado, ModificadoPor = (int?)null, FechaModificado = (DateTime?)null, cheque.EstadoCheque
+        };
+        var parametros = ParametrosConAuditoria(cheque, contexto, ahora, "CREAR_CHEQUE",
+            "Cheque creado desde administracion finanzas.", estado, solicitud);
+        await GuardarCambioAsync(conexion, transaccion, "", parametros, ct);
+        await transaccion.CommitAsync(ct);
+        await PublicarChequeAsync(cheque, "CREADO");
+        return MapearCheque(cheque, referencias);
+    }
+
     public async Task<ChequeListado?> EditarAsync(int idCheque, EdicionCheque solicitud, ContextoOperacion contexto, CancellationToken ct)
     {
         var referencias = await ReferenciasAsync(ct);
@@ -26,7 +76,7 @@ internal sealed partial class ChequesSql
             """, new { solicitud.IdTipoLiquidacion }, transaccion, cancellationToken: ct));
         var ubicacion = referencias.Ubicacion.FirstOrDefault(x => x.IdUbicacion == solicitud.IdUbicacion && x.Estado == 1);
         solicitud = NormalizarEdicion(solicitud, tipo, ubicacion);
-        await ValidarEdicionAsync(conexion, transaccion, cheque, solicitud, tipo, ubicacion, referencias, ct);
+        await ValidarDatosChequeAsync(conexion, transaccion, idCheque, solicitud, tipo, ubicacion, referencias, ct);
 
         if (solicitud.MontoCheque != cheque.MontoCheque)
             throw new EscrituraChequeInvalidaException("El monto del cheque no puede modificarse una vez creado.");
@@ -92,7 +142,7 @@ internal sealed partial class ChequesSql
         return MapearCheque(cheque, referencias);
     }
 
-    private static async Task ValidarEdicionAsync(DbConnection conexion, DbTransaction transaccion, ChequePlazo cheque,
+    private static async Task ValidarDatosChequeAsync(DbConnection conexion, DbTransaction transaccion, int idCheque,
         EdicionCheque solicitud, string? tipo, UbicacionReferencia? ubicacion, Referencias referencias, CancellationToken ct)
     {
         if (solicitud.NumeroCheque.Length == 0)
@@ -105,7 +155,7 @@ internal sealed partial class ChequesSql
                 SELECT CAST(CASE WHEN EXISTS (
                     SELECT 1 FROM finanzas.Cheque WHERE idCheque = @Id AND numeroCheque = @Numero
                 ) THEN 1 ELSE 0 END AS bit);
-                """, new { Id = cheque.IdCheque, Numero = numero }, transaccion, cancellationToken: ct)))
+                """, new { Id = idCheque, Numero = numero }, transaccion, cancellationToken: ct)))
             throw new EscrituraChequeInvalidaException("El número de cheque no debe incluir 'Reintegro'. Ingresa únicamente el número o correlativo.");
         if (solicitud.MontoCheque <= 0)
             throw new EscrituraChequeInvalidaException("El monto del cheque debe ser mayor que cero.");
@@ -148,7 +198,7 @@ internal sealed partial class ChequesSql
                 SELECT 1 FROM finanzas.Cheque WITH (UPDLOCK, HOLDLOCK)
                 WHERE idTipoLiquidacion = @IdTipoLiquidacion AND idUbicacion = @IdUbicacion AND idCheque <> @Id
             ) THEN 1 ELSE 0 END AS bit);
-            """, new { solicitud.IdTipoLiquidacion, solicitud.IdUbicacion, Id = cheque.IdCheque }, transaccion, cancellationToken: ct)))
+            """, new { solicitud.IdTipoLiquidacion, solicitud.IdUbicacion, Id = idCheque }, transaccion, cancellationToken: ct)))
             throw new EscrituraChequeInvalidaException("Ya existe un cheque de caja chica restaurante asignado para esa tienda.");
 
         if (!referencias.Usuario.Any(x => x.IdUsuario == solicitud.IdUsuarioAsignado && x.Estado == 1))
@@ -158,7 +208,7 @@ internal sealed partial class ChequesSql
                 SELECT 1 FROM finanzas.Cheque WITH (UPDLOCK, HOLDLOCK)
                 WHERE numeroCheque = @Numero AND idCheque <> @Id
             ) THEN 1 ELSE 0 END AS bit);
-            """, new { Id = cheque.IdCheque, Numero = numero }, transaccion, cancellationToken: ct)))
+            """, new { Id = idCheque, Numero = numero }, transaccion, cancellationToken: ct)))
             throw new EscrituraChequeInvalidaException("Ya existe un cheque registrado con ese número.");
     }
 

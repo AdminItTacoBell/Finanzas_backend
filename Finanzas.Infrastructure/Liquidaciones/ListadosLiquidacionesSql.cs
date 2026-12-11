@@ -10,11 +10,39 @@ using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Infrastructure.Liquidaciones;
 
-internal sealed class ListadosLiquidacionesSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient erp) : IListadosLiquidaciones
+internal sealed partial class ListadosLiquidacionesSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient erp) : IListadosLiquidaciones
 {
     private const string EnRevisionFinanzas = "EN_REVISION_FINANZAS";
     private const string RevisionGerente = "REVISION_GERENTE";
     private const string Enviada = "ENVIADA";
+
+    public async Task<ContextoCreacionOficina?> ContextoOficinaAsync(int? idPais, CancellationToken ct)
+    {
+        await using var conexion = conexiones.CreateConnection();
+        using var resultado = await conexion.QueryMultipleAsync(new CommandDefinition("""
+            DECLARE @Tipo int;
+            SELECT TOP(1) @Tipo=idTipoLiquidacion FROM finanzas.TipoLiquidacion
+            WHERE estado=1 AND codigo IN ('VIATICO_OFICINA','VIATICO_EMPLEADO','CAJA_CHICA_CAR')
+            ORDER BY CASE codigo WHEN 'VIATICO_OFICINA' THEN 0 WHEN 'VIATICO_EMPLEADO' THEN 1 ELSE 2 END,idTipoLiquidacion;
+            SELECT idTipoLiquidacion,codigo,nombre FROM finanzas.TipoLiquidacion WHERE idTipoLiquidacion=@Tipo;
+            SELECT idDescripcionLiquidacion,idTipoLiquidacion,nombre FROM finanzas.DescripcionLiquidacion
+            WHERE estado=1 AND idTipoLiquidacion=@Tipo ORDER BY nombre;
+            SELECT idTipoDocumentoNoFiscal AS value,nombre AS label FROM finanzas.TipoDocumentoNoFiscal WHERE estado=1 ORDER BY nombre;
+            """, cancellationToken: ct));
+        var tipo = await resultado.ReadSingleOrDefaultAsync<TipoContextoOficina>();
+        if (tipo is null)
+            return null;
+        var gastos = (await resultado.ReadAsync<TipoGastoContextoOficina>()).AsList();
+        var documentos = (await resultado.ReadAsync<CatalogoOpcion>()).AsList();
+        var ruta = "api/internal/finanzas/viaticos-oficina/ubicaciones";
+        if (idPais.HasValue)
+            ruta += FormattableString.Invariant($"?idPais={idPais.Value}");
+        var ubicaciones = await erp.GetAsync<CatalogoOpcion[]>(ruta, ct)
+            ?? throw new ExternalServiceUnavailableException("Administración no devolvió las ubicaciones de Oficina.");
+        return new(tipo.IdTipoLiquidacion, tipo.Codigo, tipo.Nombre, documentos, ubicaciones, gastos);
+    }
+
+    private sealed record TipoContextoOficina(int IdTipoLiquidacion, string Codigo, string Nombre);
 
     public async Task<CatalogoPagina<CajaChicaListado>> CajaChicaAsync(BandejaLiquidacion bandeja, FiltroLiquidacion filtro, CancellationToken ct)
     {
@@ -138,23 +166,23 @@ internal sealed class ListadosLiquidacionesSql(IFinanceDbConnectionFactory conex
     }
 
     private async Task<CatalogoPagina<TItem>> ConsultarAsync<TFila, TItem>(string procedimiento, DynamicParameters parametros,
-        Func<TFila, TItem> mapear, CancellationToken ct)
+        Func<TFila, TItem> mapear, CancellationToken ct, JsonObject? referencias = null)
     {
         await using var conexion = conexiones.CreateConnection();
-        using var resultados = await EjecutarAsync(conexion, procedimiento, parametros, ct);
+        using var resultados = await EjecutarAsync(conexion, procedimiento, parametros, ct, referencias);
         var items = (await resultados.ReadAsync<TFila>()).Select(mapear).ToArray();
         var pagina = await resultados.ReadSingleAsync<Paginacion>();
         return new(items, pagina.Page, pagina.PageSize, pagina.TotalCount, pagina.TotalPages);
     }
 
-    private async Task<SqlMapper.GridReader> EjecutarAsync(IDbConnection conexion, string procedimiento, DynamicParameters parametros, CancellationToken ct)
+    private async Task<SqlMapper.GridReader> EjecutarAsync(IDbConnection conexion, string procedimiento, DynamicParameters parametros,
+        CancellationToken ct, JsonObject? referencias = null, IDbTransaction? transaccion = null)
     {
-        var referencias = await erp.GetAsync<JsonObject>("api/internal/finanzas/listados-liquidaciones", ct)
-            ?? throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del listado de liquidaciones.");
+        referencias ??= await LeerReferenciasLiquidacionesAsync(ct);
         parametros.Add("AdministracionJson", referencias.ToJsonString(), DbType.String, size: -1);
         try
         {
-            return await conexion.QueryMultipleAsync(new CommandDefinition(procedimiento, parametros,
+            return await conexion.QueryMultipleAsync(new CommandDefinition(procedimiento, parametros, transaccion,
                 commandType: CommandType.StoredProcedure, cancellationToken: ct));
         }
         catch (SqlException ex) when (ex.Number is 2812 or 208 or 207 or 201 or 8144 or 8145)
@@ -162,6 +190,10 @@ internal sealed class ListadosLiquidacionesSql(IFinanceDbConnectionFactory conex
             throw new ExternalServiceUnavailableException("El listado de liquidaciones no está disponible en Finanzas.", ex);
         }
     }
+
+    private async Task<JsonObject> LeerReferenciasLiquidacionesAsync(CancellationToken ct) =>
+        await erp.GetAsync<JsonObject>("api/internal/finanzas/listados-liquidaciones", ct)
+        ?? throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del listado de liquidaciones.");
 
     private static DynamicParameters Basicos(int page, int pageSize, string? search)
     {

@@ -113,6 +113,32 @@ internal sealed partial class CuentasContablesSql(IFinanceDbConnectionFactory co
         await administracion.GetAsync<CatalogoOpcion[]>("api/internal/finanzas/cuentas-contables/departamentos", ct)
         ?? throw new ExternalServiceUnavailableException("Administración no devolvió los departamentos de Cuentas Contables.");
 
+    public async Task<IReadOnlyList<CuentaContableViatico>> SeleccionarCuentasOficinaAsync(CancellationToken ct)
+    {
+        await using var conexion = conexiones.CreateConnection();
+        var cuentas = (await conexion.QueryAsync<CuentaContableViatico>(new CommandDefinition("""
+            SELECT idCuentaContable,idUbicacion,numeroCuenta,descripcionCuenta
+            FROM finanzas.CuentaContable WHERE estado=1 AND tipo='OFICINA';
+            """, cancellationToken: ct))).AsList();
+        if (cuentas.Count == 0)
+            return [];
+
+        var ubicaciones = (await ObtenerUbicacionesAsync(null, ct)).ToDictionary(x => x.IdUbicacion, x => x.Nombre);
+        return cuentas.Where(x => ubicaciones.ContainsKey(x.IdUbicacion))
+            .OrderBy(x => ubicaciones[x.IdUbicacion]).ThenBy(x => x.NumeroCuenta)
+            .Select(x => x with { Label = $"{x.DescripcionCuenta} - {x.NumeroCuenta}" }).ToArray();
+    }
+
+    public async Task<IReadOnlyList<CuentaContableViatico>> SeleccionarCuentasBodegaAsync(int idUbicacion, CancellationToken ct)
+    {
+        await using var conexion = conexiones.CreateConnection();
+        return (await conexion.QueryAsync<CuentaContableViatico>(new CommandDefinition("""
+            SELECT idCuentaContable,idUbicacion,numeroCuenta,descripcionCuenta
+            FROM finanzas.CuentaContable WHERE idUbicacion=@IdUbicacion AND estado=1
+            ORDER BY numeroCuenta;
+            """, new { IdUbicacion = idUbicacion }, cancellationToken: ct))).AsList();
+    }
+
     private async Task<Ubicacion[]> ObtenerUbicacionesAsync(int? id, CancellationToken ct) =>
         await administracion.GetAsync<Ubicacion[]>("api/internal/finanzas/cuentas-contables/ubicaciones" +
             (id.HasValue ? FormattableString.Invariant($"?idUbicacion={id.Value}") : string.Empty), ct)

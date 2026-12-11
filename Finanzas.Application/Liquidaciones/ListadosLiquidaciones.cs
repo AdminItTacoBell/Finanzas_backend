@@ -49,8 +49,17 @@ public sealed record ViaticoOficinaReintegro(
     string? NombreBanco, string EstadoReintegro, string EstadoLiquidacion, DateTime FechaCreado, DateTime? FechaAprobacion,
     DateTime? FechaProgramadaPago, DateTime? FechaPago, string? ReferenciaPago, string? Observaciones);
 
+public sealed record TipoGastoContextoOficina(int IdDescripcionLiquidacion, int IdTipoLiquidacion, string Nombre);
+public sealed record ContextoCreacionOficina(int IdTipoLiquidacion, string TipoLiquidacionCodigo, string TipoLiquidacionNombre,
+    IReadOnlyList<CatalogoOpcion> TiposDocumentoNoFiscal, IReadOnlyList<CatalogoOpcion> UbicacionesOperativas,
+    IReadOnlyList<TipoGastoContextoOficina> TiposDeGasto)
+{
+    public IReadOnlyList<object> SemanasCalendario => [];
+}
+
 public interface IListadosLiquidaciones
 {
+    Task<ContextoCreacionOficina?> ContextoOficinaAsync(int? idPais, CancellationToken ct);
     Task<CatalogoPagina<CajaChicaListado>> CajaChicaAsync(BandejaLiquidacion bandeja, FiltroLiquidacion filtro, CancellationToken ct);
     Task<CatalogoPagina<ViaticoOficinaListado>> OficinaAsync(BandejaLiquidacion bandeja, int usuario, FiltroLiquidacion filtro, CancellationToken ct);
     Task<CatalogoPagina<ViaticoBodegaListado>> BodegaAsync(FiltroBodega filtro, CancellationToken ct);

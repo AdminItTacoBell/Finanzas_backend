@@ -173,10 +173,14 @@ internal sealed partial class ChequesSql
         // La escritura ya se confirmó. El fallo de entrega de un evento de interfaz no permite repetirla.
         try
         {
-            var publicado = await administracion.PostAsync<Publicacion>("api/internal/finanzas/cheques/actualizado",
-                new { cheque.IdCheque, cheque.IdUsuarioAsignado, cheque.IdTipoLiquidacion, cheque.SaldoActual, cheque.EsReintegro,
-                    cheque.EstadoCheque, Cambio = cambio },
-                CancellationToken.None);
+            const string ruta = "api/internal/finanzas/cheques/actualizado";
+            var evento = new { cheque.IdCheque, cheque.IdUsuarioAsignado, cheque.IdTipoLiquidacion, cheque.SaldoActual,
+                cheque.EsReintegro, cheque.EstadoCheque, Cambio = cambio };
+            var publicado = cambio == "CREADO"
+                ? await administracion.NotificarAsync<Publicacion>(ruta, new { cheque.IdCheque, cheque.IdUsuarioAsignado,
+                    cheque.IdTipoLiquidacion, cheque.SaldoActual, cheque.EsReintegro, cheque.EstadoCheque, Cambio = cambio,
+                    cheque.NumeroCheque, cheque.IdBanco, cheque.CodigoTipoLiquidacion, cheque.MontoCheque }, CancellationToken.None)
+                : await administracion.PostAsync<Publicacion>(ruta, evento, CancellationToken.None);
             if (publicado is not { Publicado: true })
                 logger.LogWarning("El ERP no confirmó la notificación {Cambio} del cheque {IdCheque}.", cambio, cheque.IdCheque);
         }

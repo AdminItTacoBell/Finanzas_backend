@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using Finanzas.Application.Catalogos;
 using Finanzas.Application.Common;
 using Finanzas.Application.Liquidaciones;
 using Microsoft.AspNetCore.Authorization;
@@ -9,7 +11,8 @@ namespace Finanzas.Api.Controllers;
 [Authorize]
 [Route("api/finanzas/liquidaciones")]
 public sealed class ListadosLiquidacionesController(
-    IListadosLiquidaciones listados, ContextoOperacion contexto, IAuthorizationService autorizacion) : ControllerBase
+    IListadosLiquidaciones listados, ICuentasContables cuentas, IConsultasCheques cheques, IEscriturasCheques escriturasCheques,
+    ContextoOperacion contexto, IAuthorizationService autorizacion) : ControllerBase
 {
     internal const string CajaGerencia = "finanzas.liquidaciones.caja-chica-restaurante.aprobar-jefe";
     internal const string CajaFinanzas = "finanzas.liquidaciones.caja-chica-restaurante.aprobar-finanzas";
@@ -19,6 +22,95 @@ public sealed class ListadosLiquidacionesController(
     internal const string BodegaPropias = "finanzas.liquidaciones.viaticos-bodega.mis-liquidaciones";
     internal const string BodegaGerencia = "finanzas.liquidaciones.viaticos-bodega.aprobar-jefe";
     internal const string BodegaFinanzas = "finanzas.liquidaciones.viaticos-bodega.aprobar-finanzas";
+    internal const string BodegaCierres = "finanzas.liquidaciones.viaticos-bodega.cierres-cheque";
+    internal const string VerContextoOficina = "VerContextoViaticosOficina";
+    private const int MaximoComprobante = 10 * 1024 * 1024;
+
+    [HttpGet("viaticos-oficina/contexto-creacion")]
+    [HttpGet("viaticos-oficina/bootstrap")]
+    [Authorize(Policy = VerContextoOficina)]
+    public async Task<IActionResult> ContextoOficina([FromQuery] int? idPais, CancellationToken ct)
+    {
+        var datos = await listados.ContextoOficinaAsync(idPais, ct);
+        return datos is null ? BadRequest(ApiResponse<object>.Fail("No existe un tipo de liquidación activo para Viáticos Oficina."))
+            : Ok(ApiResponse<ContextoCreacionOficina>.Ok(datos));
+    }
+
+    [HttpPost("viaticos-bodega/cierres-cheque")]
+    [Authorize(Policy = BodegaCierres)]
+    [RequestSizeLimit(MaximoComprobante)]
+    public async Task<IActionResult> EnviarCierre([FromForm] CierreChequeFormulario solicitud, CancellationToken ct)
+    {
+        if (contexto.UsuarioId is not > 0)
+            return Forbid();
+
+        ComprobanteCierreEntrada? comprobante = null;
+        if (solicitud.ComprobanteArchivo is { } archivo)
+        {
+            if (archivo.Length <= 0)
+                return BadRequest(ApiResponse<object>.Fail("Debes seleccionar una imagen de comprobante válida."));
+            if (archivo.Length > MaximoComprobante)
+                return BadRequest(ApiResponse<object>.Fail("La imagen del comprobante no puede exceder 10 MB."));
+            if (Path.GetExtension(archivo.FileName).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png"))
+                return BadRequest(ApiResponse<object>.Fail("El comprobante debe subirse como imagen JPG o PNG."));
+            using var memoria = new MemoryStream((int)archivo.Length);
+            await archivo.CopyToAsync(memoria, ct);
+            comprobante = new ComprobanteCierreEntrada(archivo.FileName, memoria.ToArray());
+        }
+
+        try
+        {
+            var cierre = await escriturasCheques.EnviarCierreAsync(new EnviarCierreCheque(solicitud.IdCheque, solicitud.MontoDepositado,
+                solicitud.FechaDeposito, solicitud.Observaciones, comprobante), contexto, ct);
+            return Ok(ApiResponse<CierreChequeEnviado>.Ok(cierre, "Cierre de cheque enviado correctamente."));
+        }
+        catch (EscrituraChequeInvalidaException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }
+    }
+
+    public sealed class CierreChequeFormulario
+    {
+        [Required] public int IdCheque { get; init; }
+        [Required] public decimal MontoDepositado { get; init; }
+        public DateTime? FechaDeposito { get; init; }
+        public string? Observaciones { get; init; }
+        public IFormFile? ComprobanteArchivo { get; init; }
+    }
+
+    [HttpGet("viaticos-bodega/cheques-asignados")]
+    [Authorize(Policy = BodegaCierres)]
+    public Task<IActionResult> ChequesAsignados(CancellationToken ct) =>
+        ConsultarChequesAsignadosAsync(false, ct);
+
+    [HttpGet("viaticos-bodega/cierres-cheque")]
+    [Authorize(Policy = BodegaCierres)]
+    public Task<IActionResult> ChequesPendientesCierre(CancellationToken ct) =>
+        ConsultarChequesAsignadosAsync(true, ct);
+
+    [HttpGet("viaticos-bodega/cierres-cheque/{idCheque:int}/comprobante-url")]
+    [Authorize(Policy = BodegaCierres)]
+    public async Task<IActionResult> ComprobanteCierre(int idCheque, CancellationToken ct)
+    {
+        if (contexto.UsuarioId is not > 0)
+            return Forbid();
+        var comprobante = await cheques.ComprobanteBodegaAsync(idCheque, contexto.UsuarioId.Value, ct);
+        return comprobante is null ? NotFound(ApiResponse<object>.Fail("Comprobante no encontrado."))
+            : Ok(ApiResponse<ComprobanteCierreCheque>.Ok(comprobante));
+    }
+
+    private Task<IActionResult> ConsultarChequesAsignadosAsync(bool soloCierresPendientes, CancellationToken ct) =>
+        contexto.UsuarioId is > 0
+            ? ConsultarAsync(() => cheques.ChequesAsignadosBodegaAsync(contexto.UsuarioId.Value, soloCierresPendientes, ct))
+            : Task.FromResult<IActionResult>(Forbid());
+
+    [HttpGet("viaticos-oficina/cuentas-contables")]
+    [Authorize(Policy = OficinaFinanzas)]
+    public Task<IActionResult> CuentasOficina(CancellationToken ct) =>
+        ConsultarAsync(() => cuentas.SeleccionarCuentasOficinaAsync(ct));
+
+    [HttpGet("viaticos-bodega/cuentas-contables")]
+    [Authorize(Policy = BodegaFinanzas)]
+    public Task<IActionResult> CuentasBodega([FromQuery] int idUbicacion, CancellationToken ct) =>
+        ConsultarAsync(() => cuentas.SeleccionarCuentasBodegaAsync(idUbicacion, ct));
     internal const string OficinaExpediente = "VerExpedienteViaticoOficina";
     internal const string BodegaExpediente = "VerExpedienteViaticoBodega";
 

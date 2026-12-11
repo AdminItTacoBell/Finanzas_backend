@@ -14,11 +14,47 @@ namespace Finanzas.Api.Controllers;
 public sealed class ChequesController(IConsultasCheques cheques, IEscriturasCheques escrituras) : ControllerBase
 {
     internal const string Ver = "finanzas.administracion-cheques.ver";
+    internal const string Crear = "finanzas.administracion-cheques.crear";
     internal const string Editar = "finanzas.administracion-cheques.editar";
     internal const string CorregirPeriodo = "finanzas.administracion-cheques.corregir-periodo";
     internal const string ValidarCierres = "finanzas.validacion-cierres-cheque.ver";
+    internal const string AprobarCierre = "finanzas.validacion-cierres-cheque.validar";
+    internal const string RechazarCierre = "finanzas.validacion-cierres-cheque.rechazar";
     internal const string VerReportes = "finanzas.liquidaciones.viaticos-bodega.reportes-cheques";
     internal const string SeleccionarContexto = "SeleccionarContextoCheques";
+
+    [HttpPost]
+    [Authorize(Policy = Crear)]
+    public Task<ActionResult> CrearCheque(EdicionCheque solicitud, CancellationToken ct) =>
+        EjecutarCambioAsync(contexto => escrituras.CrearAsync(solicitud, contexto, ct),
+            "Cheque creado correctamente.", "cheque");
+
+    [HttpPost("cierres/{idCierre:int}/validar")]
+    [Authorize(Policy = AprobarCierre)]
+    public Task<ActionResult> Validar(int idCierre, ResolverCierreCheque solicitud, CancellationToken ct) =>
+        ResolverCierreAsync(idCierre, true, solicitud, ct);
+
+    [HttpPost("cierres/{idCierre:int}/rechazar")]
+    [Authorize(Policy = RechazarCierre)]
+    public Task<ActionResult> Rechazar(int idCierre, ResolverCierreCheque solicitud, CancellationToken ct) =>
+        ResolverCierreAsync(idCierre, false, solicitud, ct);
+
+    private async Task<ActionResult> ResolverCierreAsync(int idCierre, bool validar, ResolverCierreCheque solicitud, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var usuario) || usuario <= 0)
+            return Unauthorized();
+        try
+        {
+            var contexto = new ContextoOperacion(usuario, HttpContext.Connection.RemoteIpAddress?.ToString(), HttpContext.TraceIdentifier);
+            var cierre = await escrituras.ResolverCierreAsync(idCierre, validar, solicitud, contexto, ct);
+            return cierre is null ? NotFound(ApiResponse<CierreChequeListado>.Fail("Cierre de cheque no encontrado."))
+                : Ok(ApiResponse<CierreChequeListado>.Ok(cierre, validar ? "Cierre validado correctamente." : "Cierre rechazado correctamente."));
+        }
+        catch (EscrituraChequeInvalidaException ex)
+        {
+            return BadRequest(ApiResponse<CierreChequeListado>.Fail(ex.Message, new ApiError("cierre", ex.Message)));
+        }
+    }
 
     [HttpGet("contexto")]
     [Authorize(Policy = SeleccionarContexto)]

@@ -15,7 +15,8 @@ using Microsoft.Extensions.Logging;
 namespace Finanzas.Infrastructure.Liquidaciones;
 
 internal sealed partial class ChequesSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient administracion,
-    ComprobantesChequeS3 archivos, ILogger<ChequesSql> logger) : IConsultasCheques, IEscriturasCheques
+    ComprobantesChequeS3 archivos, ILogger<ChequesSql> logger) : IConsultasCheques, IEscriturasCheques, ICapturaViaticosBodega,
+    ICapturaCajaChica, IRevisionViaticosBodega, IRevisionCajaChica
 {
     public async Task<ContextoCheques> ContextoAsync(int idUsuario, int? idPais, CancellationToken ct)
     {
@@ -117,10 +118,10 @@ internal sealed partial class ChequesSql(IFinanceDbConnectionFactory conexiones,
     public async Task<ComprobanteCierreCheque?> ComprobanteAsync(int idCierreCheque, CancellationToken ct)
     {
         await using var conexion = conexiones.CreateConnection();
-        var ruta = await conexion.ExecuteScalarAsync<string?>(new CommandDefinition("""
-            SELECT fotoComprobante FROM finanzas.CierreCheque WHERE idCierreCheque = @Id;
+        var archivo = await conexion.QuerySingleOrDefaultAsync<ComprobanteChequeReferencia>(new CommandDefinition("""
+            SELECT idCheque,fotoComprobante FROM finanzas.CierreCheque WHERE idCierreCheque = @Id;
             """, new { Id = idCierreCheque }, cancellationToken: ct));
-        return archivos.Firmar(ruta, ct);
+        return archivo is null ? null : archivos.Firmar(archivo.FotoComprobante, archivo.IdCheque, ct);
     }
 
     private async Task<Referencias> ReferenciasAsync(CancellationToken ct, int? idUsuario = null)
@@ -188,13 +189,15 @@ internal sealed partial class ChequesSql(IFinanceDbConnectionFactory conexiones,
 
     private sealed record TipoLiquidacion(int IdTipoLiquidacion, string Nombre, string Codigo);
     private sealed record MarcaReintegro(int IdCheque, bool EsReintegro);
+    private sealed record ComprobanteChequeReferencia(int IdCheque, string? FotoComprobante);
     private sealed record ReferenciaLiquidador(string? NombreLiquidador, int? IdDepartamento);
     private sealed record Paginacion(int TotalCount, int Page, int PageSize, int TotalPages);
     private sealed record UsuarioReferencia(int IdUsuario, string Nombre, int Estado);
     private sealed record BancoReferencia(int IdBanco, string? CodigoBanco, string Nombre, int IdPais, int Estado);
     private sealed record UbicacionReferencia(int IdUbicacion, string CodigoUbicacion, string Nombre, int IdMunicipio, int IdTipoUbicacion, int Estado);
     private sealed record MunicipioReferencia(int IdMunicipio, int IdDepartamento);
-    private sealed record DepartamentoReferencia(int IdDepartamento, int IdPais, string Nombre);
+    private sealed record DepartamentoReferencia(int IdDepartamento, int IdPais, string Nombre, int Estado, int? IdRegion);
     private sealed record Referencias(UsuarioReferencia[] Usuario, BancoReferencia[] Banco, UbicacionReferencia[] Ubicacion,
-        MunicipioReferencia[] Municipio, DepartamentoReferencia[] Departamento, int[] UbicacionesPermitidas);
+        MunicipioReferencia[] Municipio, DepartamentoReferencia[] Departamento, int[] UbicacionesPermitidas, RegionCapturaBodega[]? Region,
+        int[]? UbicacionesRestauranteAsignadas);
 }

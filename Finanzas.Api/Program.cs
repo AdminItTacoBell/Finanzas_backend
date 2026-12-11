@@ -112,6 +112,8 @@ builder.Services.AddAuthorization(options =>
         CuentasContablesConsultaController.Estado,
         CuentasBancariasController.Ver,
         CuentasBancariasController.Reintegros,
+        SalidasLoteController.PendientesCaja,
+        SalidasLoteController.SalidasOficina,
         AuditoriaFinancieraController.Ver,
         AuditoriaFinancieraController.ExportarPermiso,
         IntegracionContableController.Ver,
@@ -120,8 +122,11 @@ builder.Services.AddAuthorization(options =>
         IntegracionContableController.Estado,
         FacturasSatLiquidacionesController.PermisoVer,
         FacturaSatBusquedaController.CrearCajaChica,
+        CapturaCajaChicaController.RegistrarRecibo,
         FacturaSatBusquedaController.CrearOficina,
+        CapturaViaticosOficinaController.RegistrarRecibo,
         FacturaSatBusquedaController.CrearBodega,
+        CapturaViaticosBodegaController.RegistrarRecibo,
         MisLiquidacionesController.Permiso,
         ListadosLiquidacionesController.CajaGerencia,
         ListadosLiquidacionesController.CajaFinanzas,
@@ -131,10 +136,14 @@ builder.Services.AddAuthorization(options =>
         ListadosLiquidacionesController.BodegaPropias,
         ListadosLiquidacionesController.BodegaGerencia,
         ListadosLiquidacionesController.BodegaFinanzas,
+        ListadosLiquidacionesController.BodegaCierres,
         ChequesController.Ver,
+        ChequesController.Crear,
         ChequesController.Editar,
         ChequesController.CorregirPeriodo,
         ChequesController.ValidarCierres,
+        ChequesController.AprobarCierre,
+        ChequesController.RechazarCierre,
         ChequesController.VerReportes,
         ConciliacionConsultasController.PermisoVer,
         ConciliacionConsultasController.PermisoImportar,
@@ -147,9 +156,32 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(CuentasContablesConsultaController.SeleccionarReferencias, policy => policy.RequireAuthenticatedUser()
         .AddRequirements(new PermissionRequirement(CuentasContablesConsultaController.Ver, CuentasContablesConsultaController.Crear,
             CuentasContablesConsultaController.Editar)));
+    options.AddPolicy(SalidasLoteController.AmbosPermisosCaja, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(SalidasLoteController.PendientesCaja, SalidasLoteController.LotesGeneradosCaja)));
     options.AddPolicy(ChequesController.SeleccionarContexto, policy => policy.RequireAuthenticatedUser()
-        .AddRequirements(new PermissionRequirement(ChequesController.Ver, "finanzas.administracion-cheques.crear",
+        .AddRequirements(new PermissionRequirement(ChequesController.Ver, ChequesController.Crear,
             ChequesController.Editar)));
+    options.AddPolicy(ExportacionesChequeBodegaController.Descargar, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ChequesController.VerReportes, ChequesController.ValidarCierres,
+            ChequesController.AprobarCierre, ChequesController.RechazarCierre)));
+    options.AddPolicy(SalidasLoteController.AprobarReposicionCaja, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(SalidasLoteController.PendientesCaja, ListadosLiquidacionesController.CajaFinanzas)));
+    options.AddPolicy(ListadosLiquidacionesController.VerContextoOficina, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement("finanzas.liquidaciones.viaticos-oficina.ver", ListadosLiquidacionesController.OficinaPropias,
+            FacturaSatBusquedaController.CrearOficina, ListadosLiquidacionesController.OficinaGerencia, ListadosLiquidacionesController.OficinaFinanzas)));
+    options.AddPolicy(RevisionViaticosOficinaController.RevisarDetalle, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ListadosLiquidacionesController.OficinaGerencia, ListadosLiquidacionesController.OficinaFinanzas)));
+    options.AddPolicy(CapturaViaticosBodegaController.VerContexto, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement("finanzas.liquidaciones.viaticos-bodega.ver", ListadosLiquidacionesController.BodegaPropias,
+            FacturaSatBusquedaController.CrearBodega, ListadosLiquidacionesController.BodegaCierres)));
+    options.AddPolicy(CapturaViaticosBodegaController.VerCheques, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ListadosLiquidacionesController.BodegaPropias, FacturaSatBusquedaController.CrearBodega)));
+    options.AddPolicy(CapturaCajaChicaController.VerContexto, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement("finanzas.liquidaciones.caja-chica-restaurante.ver",
+            "finanzas.liquidaciones.caja-chica-restaurante.mis-liquidaciones", FacturaSatBusquedaController.CrearCajaChica,
+            ListadosLiquidacionesController.CajaGerencia, ListadosLiquidacionesController.CajaFinanzas)));
+    options.AddPolicy(RevisionCajaChicaController.RevisarDetalle, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ListadosLiquidacionesController.CajaGerencia, ListadosLiquidacionesController.CajaFinanzas)));
     const string verReportes = ReportesParcialesBodegaController.VerReportes;
     var permisosConsultaParciales = new[] { verReportes, verReportes + ".ver" }.Concat(ReportesParcialesBodegaController.PermisosRevision);
     options.AddPolicy(ReportesParcialesBodegaController.ConsultaGlobal, policy => policy.RequireAuthenticatedUser()
@@ -197,13 +229,23 @@ builder.Services.AddHttpClient(ErpHttpClientNames.Permissions, client =>
 }).AddStandardResilienceHandler(ConfigureErpResilience);
 builder.Services.AddHttpClient(ErpHttpClientNames.InternalCatalogs, client =>
 {
-    if (validErpUrl) client.BaseAddress = erpBaseUri;
+    ConfigurarClienteInterno(client);
     client.Timeout = Timeout.InfiniteTimeSpan;
+}).AddStandardResilienceHandler(ConfigureErpResilience);
+builder.Services.AddHttpClient(ErpHttpClientNames.InternalNotifications, client =>
+{
+    ConfigurarClienteInterno(client);
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+
+void ConfigurarClienteInterno(HttpClient client)
+{
+    if (validErpUrl) client.BaseAddress = erpBaseUri;
     if (!string.IsNullOrWhiteSpace(internalApiKey))
     {
         client.DefaultRequestHeaders.TryAddWithoutValidation(internalApiKeyHeader, internalApiKey);
     }
-}).AddStandardResilienceHandler(ConfigureErpResilience);
+}
 
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])

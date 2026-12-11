@@ -50,7 +50,23 @@ public sealed record FiltrosReportesCheque(IReadOnlyList<OpcionCheque<string>> L
     IReadOnlyList<OpcionCheque<int>> Departamentos);
 
 public sealed record ComprobanteCierreCheque(string Url, DateTimeOffset ExpiresAt);
+
+public sealed record ChequeAsignadoBodega(int IdCheque, string NumeroCheque, decimal MontoCheque, decimal SaldoActual,
+    DateTime FechaAsignacion, DateTime? FechaVencimiento, DateTime? FechaLimiteRegistro, string? NombreBanco,
+    string? NombreUbicacion, string EstadoCheque, int? IdCierreCheque, string? EstadoCierre, string? FotoComprobante,
+    DateTime? FechaDeposito, DateTime? FechaEnvio, string? Observaciones, string? MotivoRechazo, string? ComentarioValidacion,
+    int TotalLiquidaciones, int LiquidacionesPendientesGerente, int LiquidacionesPendientesFinanzas)
+{
+    public decimal MontoGastado => Math.Round(MontoCheque - SaldoActual, 2);
+}
 public sealed record ExtensionPlazoCheque(DateTime FechaLimiteRegistro, string Motivo);
+public sealed record ResolverCierreCheque(string? Comentario);
+public sealed record ComprobanteCierreEntrada(string NombreArchivo, byte[] Contenido);
+public sealed record EnviarCierreCheque(int IdCheque, decimal MontoDepositado, DateTime? FechaDeposito,
+    string? Observaciones, ComprobanteCierreEntrada? Comprobante);
+public sealed record CierreChequeEnviado(int IdCierreCheque, int IdCheque, decimal MontoGastado, decimal MontoSobrante,
+    decimal MontoDepositado, string? FotoComprobante, DateTime? FechaDeposito, DateTime FechaCierre, DateTime? FechaEnvio,
+    string? MotivoRechazo, string? ComentarioValidacion, DateTime? FechaValidacion, string EstadoCierre);
 public sealed record CorreccionPeriodoCheque(DateTime FechaAsignacion, DateTime FechaVencimiento, string Motivo);
 public sealed record EdicionCheque(int IdTipoLiquidacion, int IdUsuarioAsignado, int? IdBanco, int? IdUbicacion, string NumeroCheque,
     decimal MontoCheque, DateTime FechaAsignacion, DateTime? FechaVencimiento, string EstadoCheque, int? IdPais = null, bool? EsReintegro = null);
@@ -65,10 +81,16 @@ public interface IConsultasCheques
     Task<CatalogoPagina<ReporteParcialBodega>> ReportesParcialesAsync(ConsultaReportesParciales consulta, int usuario,
         bool consultaGlobal, bool exportacionGlobal, bool operador, CancellationToken ct);
     Task<ComprobanteCierreCheque?> ComprobanteAsync(int idCierreCheque, CancellationToken ct);
+    Task<IReadOnlyList<ChequeAsignadoBodega>> ChequesAsignadosBodegaAsync(int idUsuario, bool soloCierresPendientes, CancellationToken ct);
+    Task<ComprobanteCierreCheque?> ComprobanteBodegaAsync(int idCheque, int idUsuario, CancellationToken ct);
 }
 
 public interface IEscriturasCheques
 {
+    Task<ChequeListado?> CrearAsync(EdicionCheque solicitud, ContextoOperacion contexto, CancellationToken ct);
+    Task<CierreChequeListado?> ResolverCierreAsync(int idCierre, bool validar, ResolverCierreCheque solicitud,
+        ContextoOperacion contexto, CancellationToken ct);
+    Task<CierreChequeEnviado> EnviarCierreAsync(EnviarCierreCheque solicitud, ContextoOperacion contexto, CancellationToken ct);
     Task<ChequeListado?> EditarAsync(int idCheque, EdicionCheque solicitud, ContextoOperacion contexto, CancellationToken ct);
     Task<ChequeListado?> ExtenderPlazoAsync(int idCheque, ExtensionPlazoCheque solicitud, ContextoOperacion contexto, CancellationToken ct);
     Task<ChequeListado?> CorregirPeriodoAsync(int idCheque, CorreccionPeriodoCheque solicitud, ContextoOperacion contexto, CancellationToken ct);

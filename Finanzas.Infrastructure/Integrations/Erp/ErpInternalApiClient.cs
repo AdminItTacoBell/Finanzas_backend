@@ -28,14 +28,19 @@ public sealed class ErpInternalApiClient
     public Task<T?> PostAsync<T>(string relativePath, object data, CancellationToken cancellationToken) where T : class =>
         SendAsync<T>(new HttpRequestMessage(HttpMethod.Post, relativePath) { Content = JsonContent.Create(data) }, cancellationToken);
 
-    private async Task<T?> SendAsync<T>(HttpRequestMessage request, CancellationToken cancellationToken) where T : class
+    public Task<T?> NotificarAsync<T>(string relativePath, object data, CancellationToken cancellationToken) where T : class =>
+        SendAsync<T>(new HttpRequestMessage(HttpMethod.Post, relativePath) { Content = JsonContent.Create(data) },
+            cancellationToken, ErpHttpClientNames.InternalNotifications);
+
+    private async Task<T?> SendAsync<T>(HttpRequestMessage request, CancellationToken cancellationToken,
+        string cliente = ErpHttpClientNames.InternalCatalogs) where T : class
     {
         using var requestLifetime = request;
         var relativePath = request.RequestUri?.OriginalString;
         try
         {
             using var response = await _httpClientFactory
-                .CreateClient(ErpHttpClientNames.InternalCatalogs)
+                .CreateClient(cliente)
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
