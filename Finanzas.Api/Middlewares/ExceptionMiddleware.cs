@@ -29,9 +29,7 @@ public sealed class ExceptionMiddleware
             await WriteAsync(
                 context,
                 HttpStatusCode.ServiceUnavailable,
-                ApiResponse<object>.Fail(
-                    exception.Message,
-                    new ApiError("external-service", "La operacion puede reintentarse mas tarde.")));
+                ApiResponse<object>.Fail(exception.Message));
         }
         catch (Exception exception)
         {
@@ -40,14 +38,14 @@ public sealed class ExceptionMiddleware
                 context,
                 HttpStatusCode.InternalServerError,
                 ApiResponse<object>.Fail(
-                    "No fue posible completar la operacion.",
-                    new ApiError("server", $"Referencia: {context.TraceIdentifier}")));
+                    "No pudimos completar la operación. Intenta de nuevo o contacta a soporte si el problema continúa."));
         }
     }
 
     private static async Task WriteAsync(HttpContext context, HttpStatusCode status, object response)
     {
         context.Response.StatusCode = (int)status;
+        context.Response.Headers["X-Request-Id"] = context.TraceIdentifier;
         context.Response.ContentType = "application/json";
         await context.Response.WriteAsJsonAsync(response);
     }

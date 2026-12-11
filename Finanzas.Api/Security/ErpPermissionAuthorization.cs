@@ -7,7 +7,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace Finanzas.Api.Security;
 
-public sealed record PermissionRequirement(string Permission) : IAuthorizationRequirement;
+public sealed record PermissionRequirement(params string[] Permissions) : IAuthorizationRequirement;
 
 public sealed class ErpPermissionAuthorizationHandler : AuthorizationHandler<PermissionRequirement>
 {
@@ -34,7 +34,7 @@ public sealed class ErpPermissionAuthorizationHandler : AuthorizationHandler<Per
         PermissionRequirement requirement)
     {
         if (context.User.FindAll("permission").Any(claim =>
-            string.Equals(claim.Value, requirement.Permission, StringComparison.OrdinalIgnoreCase)))
+            requirement.Permissions.Contains(claim.Value, StringComparer.OrdinalIgnoreCase)))
         {
             context.Succeed(requirement);
             return;
@@ -64,7 +64,7 @@ public sealed class ErpPermissionAuthorizationHandler : AuthorizationHandler<Per
             _cache.Set(cacheKey, permissions, CacheDuration);
         }
 
-        if (permissions is not null && permissions.Contains(requirement.Permission))
+        if (permissions is not null && requirement.Permissions.Any(permissions.Contains))
         {
             context.Succeed(requirement);
         }
