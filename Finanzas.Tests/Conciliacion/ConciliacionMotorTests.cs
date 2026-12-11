@@ -194,7 +194,8 @@ public sealed class ConciliacionMotorTests
         var payments = new[] { P(1), P(2) with { Operacion = Day.AddHours(13) } };
         var external = new[] { X(1, minutes: 2), X(2, minutes: 61) };
         var a = ConciliacionMotor.Cruzar("CREDOMATIC", payments, external).Parejas.OrderBy(r => r.IdPago).ToArray();
-        var b = ConciliacionMotor.Cruzar("CREDOMATIC", payments.Reverse().ToArray(), external.Reverse().ToArray()).Parejas.OrderBy(r => r.IdPago).ToArray();
+        var b = ConciliacionMotor.Cruzar("CREDOMATIC", Enumerable.Reverse(payments).ToArray(), Enumerable.Reverse(external).ToArray())
+            .Parejas.OrderBy(r => r.IdPago).ToArray();
         Assert.Equal(a, b); Assert.Equal(2, a.Length); Assert.Equal(2, a.Select(r => r.IdExterno).Distinct().Count());
     }
     [Fact] public void OtroTipoCredomatic_NoSeAsumeVenta()
