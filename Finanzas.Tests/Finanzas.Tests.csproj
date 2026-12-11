@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Finanzas.Application\Finanzas.Application.csproj" />
+    <ProjectReference Include="..\Finanzas.Api\Finanzas.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

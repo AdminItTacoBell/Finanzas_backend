@@ -1,4 +1,5 @@
 using System.Text;
+using Finanzas.Api.Controllers;
 using Finanzas.Api.Health;
 using Finanzas.Api.Middlewares;
 using Finanzas.Api.Security;
@@ -68,10 +69,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddScheme<AuthenticationSchemeOptions, InternalApiKeyAuthenticationHandler>(
         InternalApiKeyAuthenticationHandler.SchemeName, _ => { });
 
-builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder()
-    .RequireAuthenticatedUser()
-    .Build());
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    foreach (var permiso in new[] { FacturasPosController.PermisoVer, FacturasPosController.PermisoDetalle, FacturasPosController.PermisoPagos })
+        options.AddPolicy(permiso, policy => policy.RequireAuthenticatedUser().AddRequirements(new PermissionRequirement(permiso)));
+});
 builder.Services.AddScoped<IAuthorizationHandler, ErpPermissionAuthorizationHandler>();
+builder.Services.AddScoped<ErpRestaurantesAutorizados>();
 
 var erpBaseUrl = builder.Configuration["Erp:BaseUrl"]?.Trim().TrimEnd('/');
 var validErpUrl = Uri.TryCreate(
