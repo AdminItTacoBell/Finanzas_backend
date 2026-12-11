@@ -150,6 +150,17 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(ChequesController.SeleccionarContexto, policy => policy.RequireAuthenticatedUser()
         .AddRequirements(new PermissionRequirement(ChequesController.Ver, "finanzas.administracion-cheques.crear",
             ChequesController.Editar)));
+    const string verReportes = ReportesParcialesBodegaController.VerReportes;
+    var permisosConsultaParciales = new[] { verReportes, verReportes + ".ver" }.Concat(ReportesParcialesBodegaController.PermisosRevision);
+    options.AddPolicy(ReportesParcialesBodegaController.ConsultaGlobal, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(permisosConsultaParciales.ToArray())));
+    options.AddPolicy(ReportesParcialesBodegaController.Ver, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement([.. permisosConsultaParciales,
+            .. ReportesParcialesBodegaController.PermisosOperador, ListadosLiquidacionesController.BodegaPropias])));
+    options.AddPolicy(ReportesParcialesBodegaController.Operador, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ReportesParcialesBodegaController.PermisosOperador)));
+    options.AddPolicy(ReportesParcialesBodegaController.ExportacionGlobal, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement([verReportes, verReportes + ".descargar", .. ReportesParcialesBodegaController.PermisosRevision])));
     options.AddPolicy(MisLiquidacionesController.VerExpediente, policy => policy.RequireAuthenticatedUser()
         .AddRequirements(new PermissionRequirement(MisLiquidacionesController.Permiso, FacturaSatBusquedaController.CrearCajaChica,
             ListadosLiquidacionesController.CajaGerencia, ListadosLiquidacionesController.CajaFinanzas,

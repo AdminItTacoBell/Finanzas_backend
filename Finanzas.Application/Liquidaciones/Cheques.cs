@@ -32,6 +32,14 @@ public sealed record ConsultaCierresCheque(int Page, int PageSize, string? Searc
 public sealed record ConsultaReportesCheque(int Page, int PageSize, string? SearchTerm, string? EstadoCierre,
     DateTime? FechaFacturaInicio, DateTime? FechaFacturaFin, string? NombreLiquidador, int? IdDepartamento);
 
+public sealed record ConsultaReportesParciales(int Page = 1, int PageSize = 10, string? SearchTerm = null,
+    string? EstadoRevision = null, DateTime? FechaFacturaInicio = null, DateTime? FechaFacturaFin = null,
+    string? NombreLiquidador = null, int? IdDepartamento = null);
+
+public sealed record ReporteParcialBodega(int IdCheque, string NumeroCheque, int NumeroParcial, string? CodigoBanco,
+    string? NombreBanco, string NombreOperador, string? NombreUbicacion, int CantidadFacturas, decimal MontoRegistrado,
+    decimal AprobadoFinanzas, int PendientesRevision, bool CapturaFinalizada, DateTime FechaUltimoRegistro, bool PuedeExportar);
+
 public sealed record CierreChequeListado(
     int IdCierreCheque, int IdCheque, string NumeroCheque, string NombreUsuarioAsignado, string? NombreBanco, string? CodigoBanco,
     string? NombreUbicacion, decimal MontoCheque, decimal MontoGastado, decimal MontoSobrante, decimal MontoDepositado,
@@ -54,6 +62,8 @@ public interface IConsultasCheques
     Task<CatalogoPagina<CierreChequeListado>> CierresAsync(ConsultaCierresCheque consulta, CancellationToken ct);
     Task<CatalogoPagina<CierreChequeListado>> ReportesAsync(ConsultaReportesCheque consulta, CancellationToken ct);
     Task<FiltrosReportesCheque> FiltrosReportesAsync(CancellationToken ct);
+    Task<CatalogoPagina<ReporteParcialBodega>> ReportesParcialesAsync(ConsultaReportesParciales consulta, int usuario,
+        bool consultaGlobal, bool exportacionGlobal, bool operador, CancellationToken ct);
     Task<ComprobanteCierreCheque?> ComprobanteAsync(int idCierreCheque, CancellationToken ct);
 }
 
