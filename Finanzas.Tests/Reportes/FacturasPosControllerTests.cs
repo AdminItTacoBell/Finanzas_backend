@@ -83,10 +83,10 @@ public sealed class FacturasPosControllerTests
 
             return request.RequestUri?.AbsolutePath switch
             {
-                "/api/internal/finanzas/referencias/voucher" =>
+                "/api/internal/finanzas/voucher" =>
                     Responder(HttpStatusCode.OK, new { puntosVenta = new[] { new { idPuntoVenta = 1, idRestaurante = 20 },
                         new { idPuntoVenta = 2, idRestaurante = 20 }, new { idPuntoVenta = 3, idRestaurante = 30 } } }),
-                "/api/internal/finanzas/referencias/ventas-efectivo" =>
+                "/api/internal/finanzas/ventas-efectivo" =>
                     Responder(HttpStatusCode.OK, new { tiposPago = new[] { new { idTipoPago = 1, nombre = "Visa", estado = 1 },
                         new { idTipoPago = 2, nombre = "Efectivo", estado = 1 }, new { idTipoPago = 3, nombre = "Inactivo", estado = 0 } } }),
                 _ => throw new InvalidOperationException("Ruta no esperada."),

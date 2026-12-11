@@ -1,8 +1,12 @@
 using System.Text;
+using System.Security.Claims;
 using Finanzas.Api.Controllers;
 using Finanzas.Api.Health;
+using Finanzas.Api.Jobs;
 using Finanzas.Api.Middlewares;
 using Finanzas.Api.Security;
+using Finanzas.Application.Common;
+using Finanzas.Application.Conciliacion;
 using Finanzas.Infrastructure;
 using Finanzas.Infrastructure.Integrations.Erp;
 using Microsoft.AspNetCore.Authentication;
@@ -21,7 +25,17 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped(provider =>
+{
+    var contexto = provider.GetRequiredService<IHttpContextAccessor>().HttpContext;
+    var id = contexto?.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? contexto?.User.FindFirstValue("sub");
+    return new ContextoOperacion(int.TryParse(id, out var usuario) ? usuario : null,
+        contexto?.Connection.RemoteIpAddress?.ToString(), contexto?.TraceIdentifier);
+});
 builder.Services.AddFinanceInfrastructure();
+builder.Services.Configure<ConciliacionPreparacionOptions>(builder.Configuration.GetSection(ConciliacionPreparacionOptions.SectionName));
+if (builder.Configuration.GetValue<bool>("ConciliacionVentas:ProcesarEnFinanzas"))
+    builder.Services.AddHostedService<ConciliacionJob>();
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -43,6 +57,7 @@ if (!builder.Environment.IsDevelopment() && allowedOrigins.Length == 0)
 
 builder.Services.AddCors(options => options.AddPolicy("FinanceFrontend", policy => policy
     .WithOrigins(allowedOrigins)
+    .WithExposedHeaders("Content-Disposition", "X-Request-Id")
     .AllowAnyHeader()
     .AllowAnyMethod()));
 
@@ -72,8 +87,86 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization(options =>
 {
     options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
-    foreach (var permiso in new[] { FacturasPosController.PermisoVer, FacturasPosController.PermisoDetalle, FacturasPosController.PermisoPagos })
+    foreach (var permiso in new[]
+    {
+        FacturasPosController.PermisoVer,
+        FacturasPosController.PermisoDetalle,
+        FacturasPosController.PermisoPagos,
+        ReportesVentasController.PermisoDepositos,
+        ReportesVentasController.PermisoTotales,
+        ReportesVentasController.PermisoEfectivo,
+        ReportesVentasController.PermisoTarjeta,
+        ReportesVentasController.PermisoConsolidado,
+        ReportesVentasController.PermisoVoucher,
+        ReportesSobresController.PermisoSobres,
+        DashboardVentasController.PermisoDashboard,
+        LibrosVentasController.PermisoVer,
+        LibrosVentasController.PermisoLibroCompras,
+        NotasCreditoController.Ver,
+        NotasCreditoController.Crear,
+        NotasCreditoController.Editar,
+        NotasCreditoController.Estado,
+        CuentasContablesConsultaController.Ver,
+        CuentasContablesConsultaController.Crear,
+        CuentasContablesConsultaController.Editar,
+        CuentasContablesConsultaController.Estado,
+        CuentasBancariasController.Ver,
+        CuentasBancariasController.Reintegros,
+        AuditoriaFinancieraController.Ver,
+        AuditoriaFinancieraController.ExportarPermiso,
+        IntegracionContableController.Ver,
+        IntegracionContableController.Crear,
+        IntegracionContableController.Editar,
+        IntegracionContableController.Estado,
+        FacturasSatLiquidacionesController.PermisoVer,
+        FacturaSatBusquedaController.CrearCajaChica,
+        FacturaSatBusquedaController.CrearOficina,
+        FacturaSatBusquedaController.CrearBodega,
+        MisLiquidacionesController.Permiso,
+        ListadosLiquidacionesController.CajaGerencia,
+        ListadosLiquidacionesController.CajaFinanzas,
+        ListadosLiquidacionesController.OficinaPropias,
+        ListadosLiquidacionesController.OficinaGerencia,
+        ListadosLiquidacionesController.OficinaFinanzas,
+        ListadosLiquidacionesController.BodegaPropias,
+        ListadosLiquidacionesController.BodegaGerencia,
+        ListadosLiquidacionesController.BodegaFinanzas,
+        ChequesController.Ver,
+        ChequesController.Editar,
+        ChequesController.CorregirPeriodo,
+        ChequesController.ValidarCierres,
+        ChequesController.VerReportes,
+        ConciliacionConsultasController.PermisoVer,
+        ConciliacionConsultasController.PermisoImportar,
+        ConciliacionConsultasController.PermisoResolver,
+        ConciliacionConsultasController.PermisoAnular,
+        ConciliacionConsultasController.PermisoConciliar,
+        ConciliacionConsultasController.PermisoExportar,
+    })
         options.AddPolicy(permiso, policy => policy.RequireAuthenticatedUser().AddRequirements(new PermissionRequirement(permiso)));
+    options.AddPolicy(CuentasContablesConsultaController.SeleccionarReferencias, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(CuentasContablesConsultaController.Ver, CuentasContablesConsultaController.Crear,
+            CuentasContablesConsultaController.Editar)));
+    options.AddPolicy(ChequesController.SeleccionarContexto, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ChequesController.Ver, "finanzas.administracion-cheques.crear",
+            ChequesController.Editar)));
+    options.AddPolicy(MisLiquidacionesController.VerExpediente, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(MisLiquidacionesController.Permiso, FacturaSatBusquedaController.CrearCajaChica,
+            ListadosLiquidacionesController.CajaGerencia, ListadosLiquidacionesController.CajaFinanzas,
+            "finanzas.liquidaciones.caja-chica-restaurante.ver")));
+    options.AddPolicy(ListadosLiquidacionesController.OficinaExpediente, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ListadosLiquidacionesController.OficinaPropias,
+            ListadosLiquidacionesController.OficinaGerencia, ListadosLiquidacionesController.OficinaFinanzas,
+            FacturaSatBusquedaController.CrearOficina, "finanzas.liquidaciones.viaticos-oficina.ver")));
+    options.AddPolicy(ListadosLiquidacionesController.BodegaExpediente, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(ListadosLiquidacionesController.BodegaGerencia,
+            ListadosLiquidacionesController.BodegaFinanzas)));
+    options.AddPolicy(DashboardVentasController.PermisoUltimaFecha, policy => policy.RequireAuthenticatedUser()
+        .AddRequirements(new PermissionRequirement(
+            ReportesVentasController.PermisoDepositos, ReportesVentasController.PermisoTotales,
+            ReportesVentasController.PermisoEfectivo, ReportesVentasController.PermisoTarjeta,
+            ReportesVentasController.PermisoConsolidado, ReportesVentasController.PermisoVoucher,
+            LibrosVentasController.PermisoVer)));
 });
 builder.Services.AddScoped<IAuthorizationHandler, ErpPermissionAuthorizationHandler>();
 builder.Services.AddScoped<ErpRestaurantesAutorizados>();
@@ -107,6 +200,7 @@ builder.Services.AddHealthChecks()
 
 builder.Services.AddSwaggerGen(options =>
 {
+    options.CustomSchemaIds(SchemaId);
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name = "Authorization",
@@ -123,6 +217,10 @@ builder.Services.AddSwaggerGen(options =>
         }] = []
     });
 });
+
+static string SchemaId(Type tipo) => tipo.IsGenericType
+    ? string.Concat(tipo.GetGenericArguments().Select(SchemaId)) + tipo.Name.Split('`')[0]
+    : tipo.IsNested ? tipo.DeclaringType!.Name + tipo.Name : tipo.Name.Replace("[]", "Array");
 
 var app = builder.Build();
 

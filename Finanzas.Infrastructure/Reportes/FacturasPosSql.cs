@@ -45,13 +45,24 @@ internal sealed class FacturasPosSql(IFinanceDbConnectionFactory conexiones, Erp
 
         var facturas = new List<FacturaResponse>();
         var total = 0;
-        await using (var reader = await comando.ExecuteReaderAsync(ct))
+        try
         {
+            await using var reader = await comando.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
                 facturas.Add(MapFactura(reader));
 
             if (await reader.NextResultAsync(ct) && await reader.ReadAsync(ct))
                 total = Convert.ToInt32(reader.GetValue(reader.GetOrdinal("totalCount")));
+        }
+        catch (SqlException ex) when (ex.Number == 2812)
+        {
+            throw new ExternalServiceUnavailableException(
+                "El listado de facturas no está disponible. Contacta a soporte si el problema continúa.", ex);
+        }
+        catch (SqlException ex) when (ex.Number == -2)
+        {
+            throw new ExternalServiceUnavailableException(
+                "La consulta de facturas tardó demasiado. Reduce el rango de fechas e intenta de nuevo.", ex);
         }
 
         var enriquecidas = await ConTiposPagoAsync(conexion, facturas, referencias.TiposPago, ct);
@@ -109,7 +120,7 @@ internal sealed class FacturasPosSql(IFinanceDbConnectionFactory conexiones, Erp
         if (filas.Count == 0)
             return filas;
 
-        var productos = await administracion.PostAsync<ProductoReferencia[]>("api/internal/finanzas/referencias/productos",
+        var productos = await administracion.PostAsync<ProductoReferencia[]>("api/internal/finanzas/productos",
             filas.Select(fila => fila.IdProducto).Distinct().ToArray(), ct)
             ?? throw new ExternalServiceUnavailableException("Administración no devolvió el catálogo de productos.");
 
@@ -142,7 +153,7 @@ internal sealed class FacturasPosSql(IFinanceDbConnectionFactory conexiones, Erp
 
     private async Task<(string Restaurantes, string TiposPago)> ObtenerReferenciasAsync(CancellationToken ct)
     {
-        var referencias = await administracion.GetAsync<JsonObject>("api/internal/finanzas/referencias/ventas-efectivo", ct);
+        var referencias = await administracion.GetAsync<JsonObject>("api/internal/finanzas/ventas-efectivo", ct);
         if (referencias?["restaurantes"] is not JsonArray restaurantes || referencias["tiposPago"] is not JsonArray tiposPago)
             throw new ExternalServiceUnavailableException("Administración no devolvió el catálogo de facturas.");
 

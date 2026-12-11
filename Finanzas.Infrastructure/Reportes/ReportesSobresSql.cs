@@ -412,7 +412,7 @@ internal sealed class ReportesSobresSql(IFinanceDbConnectionFactory conexiones, 
             Descuadre => ("descuadre", new[] { "restaurantes" }),
             _ => throw new ArgumentOutOfRangeException(nameof(procedimiento))
         };
-        var ruta = $"api/internal/finanzas/referencias/sobres/{vista}";
+        var ruta = $"api/internal/finanzas/sobres/{vista}";
         if (idRestaurante.HasValue)
             ruta += $"?idRestaurante={idRestaurante.Value}";
 

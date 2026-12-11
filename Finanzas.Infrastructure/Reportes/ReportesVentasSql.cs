@@ -6,6 +6,7 @@ using Finanzas.Application.Abstractions.Data;
 using Finanzas.Application.Common;
 using Finanzas.Application.Reportes;
 using Finanzas.Infrastructure.Integrations.Erp;
+using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Infrastructure.Reportes;
 
@@ -92,7 +93,7 @@ internal sealed class ReportesVentasSql(
             return [];
 
         var referencias = await administracion.GetAsync<JsonObject>(
-            $"api/internal/finanzas/referencias/{referenciasRuta}", cancellationToken);
+            $"api/internal/finanzas/{referenciasRuta}", cancellationToken);
         if (referencias is null || catalogos.Any(catalogo => referencias[catalogo] is not JsonArray))
             throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del reporte.");
 
@@ -100,10 +101,23 @@ internal sealed class ReportesVentasSql(
         parametros.Add(parametroReferencias, referencias.ToJsonString(), DbType.String, size: -1);
 
         await using var conexion = conexiones.CreateConnection();
-        var filas = await conexion.QueryAsync<T>(new CommandDefinition(
-            procedimiento, parametros, commandType: CommandType.StoredProcedure,
-            commandTimeout: 180, cancellationToken: cancellationToken));
-        return filas.AsList();
+        try
+        {
+            var filas = await conexion.QueryAsync<T>(new CommandDefinition(
+                procedimiento, parametros, commandType: CommandType.StoredProcedure,
+                commandTimeout: 180, cancellationToken: cancellationToken));
+            return filas.AsList();
+        }
+        catch (SqlException ex) when (ex.Number == 2812)
+        {
+            throw new ExternalServiceUnavailableException(
+                "El reporte no está disponible. Contacta a soporte si el problema continúa.", ex);
+        }
+        catch (SqlException ex) when (ex.Number == -2)
+        {
+            throw new ExternalServiceUnavailableException(
+                "El reporte tardó demasiado. Reduce el rango de fechas e intenta de nuevo.", ex);
+        }
     }
 
     private sealed record FilaDepositoSql(

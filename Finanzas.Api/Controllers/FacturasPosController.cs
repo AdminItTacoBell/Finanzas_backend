@@ -31,8 +31,10 @@ public sealed class FacturasPosController(
         var page = Math.Max(filtros.Page, 1);
         var pageSize = filtros.PageSize < 1 ? 10 : Math.Min(filtros.PageSize, 100);
         var fechaMinimaSql = new DateOnly(1753, 1, 1);
-        if (desde > hasta || desde < fechaMinimaSql || hasta < fechaMinimaSql || hasta == DateOnly.MaxValue)
-            return BadRequest(ApiResponse<PaginaFacturasPos>.Fail("Rango de fechas inválido."));
+        if (desde > hasta)
+            return BadRequest(ApiResponse<PaginaFacturasPos>.Fail("La fecha inicial no puede ser posterior a la fecha final."));
+        if (desde < fechaMinimaSql || hasta < fechaMinimaSql || hasta == DateOnly.MaxValue)
+            return BadRequest(ApiResponse<PaginaFacturasPos>.Fail("Selecciona un rango de fechas válido para consultar facturas."));
         if ((long)(page - 1) * pageSize > int.MaxValue)
             return BadRequest(ApiResponse<PaginaFacturasPos>.Fail("La página solicitada supera el límite."));
 
@@ -48,7 +50,7 @@ public sealed class FacturasPosController(
         if (puntosExcluidos.Length > 0)
         {
             var referencias = await administracion.GetAsync<PuntosVentaRespuesta>(
-                "api/internal/finanzas/referencias/voucher", ct);
+                "api/internal/finanzas/voucher", ct);
             if (referencias?.PuntosVenta is not { } puntosVenta || puntosVenta.Any(punto => punto.IdRestaurante <= 0))
                 throw new ExternalServiceUnavailableException("Administración no devolvió los puntos de venta por restaurante.");
 
@@ -133,7 +135,7 @@ public sealed class FacturasPosController(
     private async Task<TipoPagoReferencia[]> TiposPagoActivosAsync(CancellationToken ct)
     {
         var referencias = await administracion.GetAsync<TiposPagoRespuesta>(
-            "api/internal/finanzas/referencias/ventas-efectivo", ct);
+            "api/internal/finanzas/ventas-efectivo", ct);
         var tipos = referencias?.TiposPago
             ?? throw new ExternalServiceUnavailableException("Administración no devolvió los tipos de pago.");
         return tipos.Where(tipo => tipo.Estado == 1).ToArray();

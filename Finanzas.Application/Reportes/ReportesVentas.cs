@@ -13,6 +13,34 @@ public sealed record DepositoReporteFila(
     string Banco,
     string? HoraCorteRetiro);
 
+public sealed record ReporteDepositos(
+    DateTime FechaInicio,
+    DateTime FechaFin,
+    int TotalTiendas,
+    int TotalDepositos,
+    decimal TotalMontoBoleta,
+    IReadOnlyList<DepositoReporteFila> Depositos);
+
+public sealed record ReporteVentasTotales(DateTime Fecha, int TotalTiendas, int TotalFacturas,
+    decimal MontoDescuento, decimal VentaTotal, IReadOnlyList<VentaTotalReporteFila> Tiendas);
+
+public sealed record ReporteVentasEfectivo(DateTime Fecha, int TotalTiendas, decimal VentaEfectivo,
+    decimal TotalDepositos, decimal Diferencia, IReadOnlyList<VentaEfectivoReporteFila> Tiendas);
+
+public sealed record ReporteVentasTarjeta(DateTime Fecha, int TotalTiendas, int TotalTransacciones,
+    decimal VentaTotal, IReadOnlyList<VentaTarjetaReporteFila> TiposPago);
+
+public sealed record ReporteVentasTarjetaCredito(DateTime FechaInicio, DateTime FechaFin, int TotalTiendas,
+    int TotalTransacciones, decimal VentaTotal, IReadOnlyList<VentaTarjetaReporteFila> TiposPago);
+
+public sealed record ReporteVentasVoucher(DateTime FechaInicio, DateTime FechaFin, int TotalTiendas,
+    int TotalVouchers, decimal MontoTotal, IReadOnlyList<VentaVoucherReporteFila> Vouchers);
+
+public sealed record ReporteSobreConsolidado(DateTime FechaInicio, DateTime FechaFin, int TotalTiendas,
+    int TotalTransacciones, decimal VentaBruta, decimal Free, decimal DescuentoEmpleado, decimal VentaTotal,
+    decimal Visanet, decimal Credomatic, decimal Uber, decimal Peya, decimal PeyaCourier, decimal Delivery,
+    IReadOnlyList<SobreConsolidadoReporteFila> Tiendas);
+
 public sealed record VentaEfectivoReporteFila(
     int IdRestaurante,
     int CodigoRestaurante,

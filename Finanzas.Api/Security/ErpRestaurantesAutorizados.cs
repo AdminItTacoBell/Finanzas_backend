@@ -6,15 +6,24 @@ namespace Finanzas.Api.Security;
 
 public sealed class ErpRestaurantesAutorizados(IHttpClientFactory clientes)
 {
-    public async Task<int[]> ObtenerAsync(int? idPais, string autorizacion, CancellationToken ct)
+    public async Task<int[]> ObtenerAsync(int? idPais, string autorizacion, CancellationToken ct, bool permitirSinPais = false)
     {
-        if (idPais is null or <= 0)
+        var tiendas = await ObtenerOpcionesAsync(idPais, autorizacion, ct, permitirSinPais);
+        return tiendas.Select(tienda => tienda.Value).Distinct().ToArray();
+    }
+
+    internal async Task<OpcionRestaurante[]> ObtenerOpcionesAsync(int? idPais, string autorizacion, CancellationToken ct,
+        bool permitirSinPais = false)
+    {
+        if (idPais is <= 0 || (idPais is null && !permitirSinPais))
             return [];
 
         try
         {
-            using var solicitud = new HttpRequestMessage(HttpMethod.Get,
-                $"api/finanzas/usuario-restaurante/restaurantes/select?modulo=FINANZAS&idPais={idPais}");
+            var ruta = "api/finanzas/usuario-restaurante/restaurantes/select?modulo=FINANZAS";
+            if (idPais.HasValue)
+                ruta += $"&idPais={idPais.Value}";
+            using var solicitud = new HttpRequestMessage(HttpMethod.Get, ruta);
             solicitud.Headers.Authorization = AuthenticationHeaderValue.Parse(autorizacion);
             using var respuesta = await clientes.CreateClient(ErpHttpClientNames.Permissions)
                 .SendAsync(solicitud, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -24,7 +33,7 @@ public sealed class ErpRestaurantesAutorizados(IHttpClientFactory clientes)
             if (alcance is not { Success: true, Data: { } tiendas })
                 throw new ExternalServiceUnavailableException("Administración no devolvió el alcance de restaurantes.");
 
-            return tiendas.Select(tienda => tienda.Value).Where(id => id > 0).Distinct().ToArray();
+            return tiendas.Where(tienda => tienda.Value > 0).ToArray();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -37,5 +46,5 @@ public sealed class ErpRestaurantesAutorizados(IHttpClientFactory clientes)
     }
 
     private sealed record AlcanceRespuesta(bool Success, OpcionRestaurante[]? Data);
-    private sealed record OpcionRestaurante(int Value);
+    internal sealed record OpcionRestaurante(int Value, string Label);
 }

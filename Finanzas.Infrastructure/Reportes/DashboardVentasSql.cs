@@ -210,8 +210,8 @@ internal sealed class DashboardVentasSql(IFinanceDbConnectionFactory conexiones,
 
     private async Task<SqlParameter> ReferenciasAsync(bool incluirProductos, CancellationToken cancellationToken)
     {
-        var ruta = incluirProductos ? "api/internal/finanzas/referencias/dashboard?incluirProductos=true"
-            : "api/internal/finanzas/referencias/dashboard?incluirProductos=false";
+        var ruta = incluirProductos ? "api/internal/finanzas/dashboard?incluirProductos=true"
+            : "api/internal/finanzas/dashboard?incluirProductos=false";
         var referencias = await administracion.GetAsync<JsonObject>(ruta, cancellationToken);
         if (referencias?["restaurantes"] is not JsonArray || referencias["estadosFactura"] is not JsonArray ||
             referencias["productos"] is not JsonArray)
