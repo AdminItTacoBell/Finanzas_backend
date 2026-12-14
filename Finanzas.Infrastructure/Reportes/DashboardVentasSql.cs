@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json.Nodes;
 using Dapper;
 using Finanzas.Application.Abstractions.Data;
+using Finanzas.Application.Catalogos;
 using Finanzas.Application.Common;
 using Finanzas.Application.Reportes;
 using Finanzas.Infrastructure.Integrations.Erp;
@@ -9,7 +10,8 @@ using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Infrastructure.Reportes;
 
-internal sealed class DashboardVentasSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient administracion) : IDashboardVentas
+internal sealed class DashboardVentasSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient administracion,
+    ICatalogoProductos productos) : IDashboardVentas
 {
     public async Task<ReporteVentasUltimaFechaResponse> GetUltimaFechaVentasAsync(IReadOnlyCollection<int> idsRestaurante,
         CancellationToken cancellationToken)
@@ -210,13 +212,15 @@ internal sealed class DashboardVentasSql(IFinanceDbConnectionFactory conexiones,
 
     private async Task<SqlParameter> ReferenciasAsync(bool incluirProductos, CancellationToken cancellationToken)
     {
-        var ruta = incluirProductos ? "api/internal/finanzas/dashboard?incluirProductos=true"
-            : "api/internal/finanzas/dashboard?incluirProductos=false";
-        var referencias = await administracion.GetAsync<JsonObject>(ruta, cancellationToken);
-        if (referencias?["restaurantes"] is not JsonArray || referencias["estadosFactura"] is not JsonArray ||
-            referencias["productos"] is not JsonArray)
+        var referencias = await administracion.GetAsync<JsonObject>(
+            "api/internal/finanzas/dashboard?incluirProductos=false", cancellationToken);
+        if (referencias?["restaurantes"] is not JsonArray || referencias["estadosFactura"] is not JsonArray)
             throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del Dashboard.");
 
+        referencias["productos"] = incluirProductos
+            ? System.Text.Json.JsonSerializer.SerializeToNode((await productos.ConsultarAsync(new(Activo: true), cancellationToken))
+                .Select(p => new { idProducto = p.IdProducto, codigo = p.Codigo, nombre = p.Nombre, estado = p.Estado }))
+            : new JsonArray();
         return new SqlParameter("@ReferenciasVentasJson", SqlDbType.NVarChar, -1) { Value = referencias.ToJsonString() };
     }
 

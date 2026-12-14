@@ -98,6 +98,7 @@ builder.Services.AddAuthorization(options =>
         ReportesVentasController.PermisoTarjeta,
         ReportesVentasController.PermisoConsolidado,
         ReportesVentasController.PermisoVoucher,
+        SincronizacionInventarioController.PermisoVer,
         ReportesSobresController.PermisoSobres,
         DashboardVentasController.PermisoDashboard,
         LibrosVentasController.PermisoVer,

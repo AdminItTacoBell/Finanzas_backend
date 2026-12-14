@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Text.Json.Nodes;
 using Dapper;
 using Finanzas.Application.Abstractions.Data;
+using Finanzas.Application.Catalogos;
 using Finanzas.Application.Common;
 using Finanzas.Application.Reportes;
 using Finanzas.Infrastructure.Integrations.Erp;
@@ -10,7 +11,8 @@ using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Infrastructure.Reportes;
 
-internal sealed class ReportesSobresSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient administracion) : IReportesSobres
+internal sealed class ReportesSobresSql(IFinanceDbConnectionFactory conexiones, ErpInternalApiClient administracion,
+    ICatalogoProductos productos) : IReportesSobres
 {
     private const decimal AnulacionesThreshold = 0.50m;
     private const decimal CancelacionesThreshold = 3.10m;
@@ -407,18 +409,23 @@ internal sealed class ReportesSobresSql(IFinanceDbConnectionFactory conexiones, 
         {
             Catalogo => ("catalogo", new[] { "restaurantes", "estadosFactura" }),
             DetalleGeneral => ("general", new[] { "restaurantes", "estadosFactura", "tiposPago",
-                "bancos", "puntosVenta", "destinos", "tiposPuntoVenta", "productos" }),
+                "bancos", "puntosVenta", "destinos", "tiposPuntoVenta" }),
             DetalleCajero => ("cajero", new[] { "restaurantes", "estadosFactura", "tiposPago", "bancos" }),
             Descuadre => ("descuadre", new[] { "restaurantes" }),
             _ => throw new ArgumentOutOfRangeException(nameof(procedimiento))
         };
-        var ruta = $"api/internal/finanzas/sobres/{vista}";
+        var ruta = $"api/internal/finanzas/sobres/{vista}?incluirProductos=false";
         if (idRestaurante.HasValue)
-            ruta += $"?idRestaurante={idRestaurante.Value}";
+            ruta += $"&idRestaurante={idRestaurante.Value}";
 
         var referencias = await administracion.GetAsync<JsonObject>(ruta, cancellationToken);
         if (referencias is null || catalogos.Any(catalogo => referencias[catalogo] is not JsonArray))
             throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del sobre.");
+
+        if (procedimiento == DetalleGeneral)
+            referencias["productos"] = System.Text.Json.JsonSerializer.SerializeToNode(
+                (await productos.ConsultarAsync(new(), cancellationToken))
+                .Select(p => new { idProducto = p.IdProducto, nombre = p.Nombre, codigo = p.Codigo }));
 
         return [.. parametros, new SqlParameter("@ReferenciasSobresJson", SqlDbType.NVarChar, -1)
             { Value = referencias.ToJsonString() }];
