@@ -26,7 +26,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<IFinanceDbConnectionFactory, SqlFinanceDbConnectionFactory>();
         services.AddScoped<ErpInternalApiClient>();
-        services.AddScoped<IReplicaProductos, ReplicaProductosSql>();
+        services.AddScoped<ICatalogoProductos, CatalogoProductosSql>();
         services.AddScoped<IAuditoriaFinancieraService, AuditoriaConsultasSql>();
         services.AddDbContext<IntegracionContableDbContext>((provider, options) => options.UseSqlServer(
             provider.GetRequiredService<IConfiguration>().GetConnectionString("FinanceDb")));

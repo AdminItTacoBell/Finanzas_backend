@@ -33,7 +33,6 @@ builder.Services.AddScoped(provider =>
         contexto?.Connection.RemoteIpAddress?.ToString(), contexto?.TraceIdentifier);
 });
 builder.Services.AddFinanceInfrastructure();
-builder.Services.AddHostedService<ReplicaProductosJob>();
 builder.Services.Configure<ConciliacionPreparacionOptions>(builder.Configuration.GetSection(ConciliacionPreparacionOptions.SectionName));
 if (builder.Configuration.GetValue<bool>("ConciliacionVentas:ProcesarEnFinanzas"))
     builder.Services.AddHostedService<ConciliacionJob>();

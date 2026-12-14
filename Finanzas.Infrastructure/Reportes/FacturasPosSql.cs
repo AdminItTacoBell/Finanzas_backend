@@ -107,26 +107,17 @@ internal sealed class FacturasPosSql(IFinanceDbConnectionFactory conexiones, Erp
 
         await using var conexion = conexiones.CreateConnection();
         var sql = $"""
-            SELECT fd.idFacturaDetalle, fd.idFactura, fd.idProducto, CAST(NULL AS int) AS codigoProducto,
-                CAST(NULL AS varchar(150)) AS nombreProducto, fd.cantidad, fd.precio, fd.subtotal,
+            SELECT fd.idFacturaDetalle, fd.idFactura, fd.idProducto, p.codigo AS codigoProducto,
+                p.nombre AS nombreProducto, fd.cantidad, fd.precio, fd.subtotal,
                 fd.codigoDescuento, fd.montoDescuento, fd.estadoLinea, fd.estado
             FROM finanzas.FacturaDetalle fd
             JOIN finanzas.Factura f ON f.idFactura = fd.idFactura
+            LEFT JOIN administracion.Producto p ON p.idProducto = fd.idProducto
             WHERE f.idFactura = @idFactura AND {AlcanceSql}
             ORDER BY fd.idFacturaDetalle;
             """;
-        var filas = (await conexion.QueryAsync<FacturaDetalleResponse>(new CommandDefinition(sql,
+        return (await conexion.QueryAsync<FacturaDetalleResponse>(new CommandDefinition(sql,
             new { consulta.IdFactura, Alcance = string.Join(',', consulta.IdsRestaurante) }, cancellationToken: ct))).AsList();
-        if (filas.Count == 0)
-            return filas;
-
-        var productos = await administracion.PostAsync<ProductoReferencia[]>("api/internal/finanzas/productos",
-            filas.Select(fila => fila.IdProducto).Distinct().ToArray(), ct)
-            ?? throw new ExternalServiceUnavailableException("Administración no devolvió el catálogo de productos.");
-
-        var catalogo = productos.ToDictionary(producto => producto.IdProducto);
-        return filas.Select(fila => catalogo.TryGetValue(fila.IdProducto, out var producto)
-            ? fila with { CodigoProducto = producto.Codigo, NombreProducto = producto.Nombre } : fila).ToArray();
     }
 
     public async Task<IReadOnlyList<FacturaPagoResponse>> ObtenerPagosAsync(ConsultaFacturaPos consulta, CancellationToken ct)
@@ -185,7 +176,6 @@ internal sealed class FacturasPosSql(IFinanceDbConnectionFactory conexiones, Erp
     private static object FechaSql(DateOnly? fecha) => fecha.HasValue ? fecha.Value.ToDateTime(TimeOnly.MinValue) : DBNull.Value;
     private static object ListaSql(int[] ids) => ids.Length > 0 ? string.Join(',', ids) : DBNull.Value;
     private sealed record TipoPagoFactura(long IdFactura, string TipoPago);
-    private sealed record ProductoReferencia(int IdProducto, int Codigo, string Nombre);
 
     private static FacturaResponse MapFactura(DbDataReader reader) => new(
         reader.GetInt64(reader.GetOrdinal("idFactura")),
