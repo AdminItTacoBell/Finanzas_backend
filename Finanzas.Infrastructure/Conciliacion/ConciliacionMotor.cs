@@ -21,6 +21,8 @@ internal sealed record ConciliacionCruceMotor(IReadOnlyList<ConciliacionParejaMo
 // nunca compara cada venta con todas las liquidaciones. No modifica importes de origen.
 internal static class ConciliacionMotor
 {
+    internal const decimal CredomaticDiferenciaMaxima = 1.00m;
+
     private sealed record Edge(ConciliacionPagoMotor P, ConciliacionExternoMotor X, int CardRank, long TimeRank,
         int? Seconds, int Candidates);
 
@@ -34,6 +36,7 @@ internal static class ConciliacionMotor
         if (rules.VisaToleranciaDias is < 0 or > 7 || rules.VisaToleranciaMinutos is < 0 or > 120 ||
             rules.VisaCobroPosteriorMinutos < rules.VisaToleranciaMinutos || rules.VisaCobroPosteriorMinutos > 1440)
             throw new InvalidOperationException("Las tolerancias de conciliación Visa no son válidas.");
+        string Autorizacion(string? valor) => provider == "CREDOMATIC" && valor?.Trim() == "-" ? "" : Clave(valor);
         var usedP = new HashSet<long>(); var usedX = new HashSet<long>();
         var ambiguousP = new HashSet<long>(); var ambiguousX = new HashSet<long>();
         if (!reglasFinanzas) ambiguousX.UnionWith(external.Where(x=>x.DiaNegocioAmbiguo).Select(x=>x.Id));
@@ -44,38 +47,38 @@ internal static class ConciliacionMotor
             .Select(x=>x.IdFacturaPagoDiaNegocio!.Value).ToHashSet();
         // Afiliación o autorización solas NO son identidad. No borrar ni consumir candidatos repetidos.
         // Una repetición de la identidad compuesta se conserva para revisión, incluso entre archivos distintos.
-        var repeatedP=payments.Where(p=>Clave(p.Afiliacion)!=""&&Clave(p.Autorizacion)!=""&&p.Operacion.HasValue)
+        var repeatedP=payments.Where(p=>Clave(p.Afiliacion)!=""&&Autorizacion(p.Autorizacion)!=""&&p.Operacion.HasValue)
             .GroupBy(p=>(p.IdRestaurante,p.FechaNegocio.Date,p.Operacion,p.Monto,Afiliacion:Clave(p.Afiliacion),
-                Autorizacion:Clave(p.Autorizacion),p.Tarjeta,Referencia:Clave(p.Referencia)))
+                Autorizacion:Autorizacion(p.Autorizacion),p.Tarjeta,Referencia:Clave(p.Referencia)))
             .Where(g=>g.Count()>1).SelectMany(g=>g.Select(p=>p.Id)).ToHashSet();
-        var repeatedX=valid.Where(x=>Clave(x.Afiliacion)!=""&&Clave(x.Autorizacion)!=""&&x.Operacion.HasValue)
+        var repeatedX=valid.Where(x=>Clave(x.Afiliacion)!=""&&Autorizacion(x.Autorizacion)!=""&&x.Operacion.HasValue)
             .GroupBy(x=>(Fecha:x.FechaVenta!.Value.Date,x.Operacion,x.Monto,Afiliacion:Clave(x.Afiliacion),
-                Terminal:Clave(x.Terminal),Autorizacion:Clave(x.Autorizacion),x.Tarjeta,Referencia:Clave(x.Referencia)))
+                Terminal:Clave(x.Terminal),Autorizacion:Autorizacion(x.Autorizacion),x.Tarjeta,Referencia:Clave(x.Referencia)))
             .Where(g=>g.Count()>1).SelectMany(g=>g.Select(x=>x.Id)).ToHashSet();
         ambiguousP.UnionWith(repeatedP);ambiguousX.UnionWith(repeatedX);
         var repeatedInternalKeys=payments.Where(p=>repeatedP.Contains(p.Id))
-            .Select(p=>(Clave(p.Autorizacion),p.FechaNegocio.Date,p.Monto)).ToHashSet();
+            .Select(p=>(Autorizacion(p.Autorizacion),p.FechaNegocio.Date,p.Monto)).ToHashSet();
         var repeatedExternalKeys=valid.Where(x=>repeatedX.Contains(x.Id))
-            .Select(x=>(Clave(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value)).ToHashSet();
+            .Select(x=>(Autorizacion(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value)).ToHashSet();
         var repeatedInternalCards=payments.Where(p=>repeatedP.Contains(p.Id))
-            .Select(p=>(Clave(p.Autorizacion),p.FechaNegocio.Date,p.Monto,Tarjeta:ValidCard(p.Tarjeta)?p.Tarjeta:null)).ToHashSet();
+            .Select(p=>(Autorizacion(p.Autorizacion),p.FechaNegocio.Date,p.Monto,Tarjeta:ValidCard(p.Tarjeta)?p.Tarjeta:null)).ToHashSet();
         var repeatedExternalCards=valid.Where(x=>repeatedX.Contains(x.Id))
-            .Select(x=>(Clave(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,Tarjeta:ValidCard(x.Tarjeta)?x.Tarjeta:null)).ToHashSet();
+            .Select(x=>(Autorizacion(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,Tarjeta:ValidCard(x.Tarjeta)?x.Tarjeta:null)).ToHashSet();
         foreach(var p in payments)
-            if(repeatedExternalKeys.Contains((Clave(p.Autorizacion),p.FechaNegocio.Date,p.Monto))&&
-                (!ValidCard(p.Tarjeta)||repeatedExternalCards.Contains((Clave(p.Autorizacion),p.FechaNegocio.Date,p.Monto,p.Tarjeta))||
-                    repeatedExternalCards.Contains((Clave(p.Autorizacion),p.FechaNegocio.Date,p.Monto,null))))ambiguousP.Add(p.Id);
+            if(repeatedExternalKeys.Contains((Autorizacion(p.Autorizacion),p.FechaNegocio.Date,p.Monto))&&
+                (!ValidCard(p.Tarjeta)||repeatedExternalCards.Contains((Autorizacion(p.Autorizacion),p.FechaNegocio.Date,p.Monto,p.Tarjeta))||
+                    repeatedExternalCards.Contains((Autorizacion(p.Autorizacion),p.FechaNegocio.Date,p.Monto,null))))ambiguousP.Add(p.Id);
         foreach(var x in valid)
-            if(repeatedInternalKeys.Contains((Clave(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value))&&
-                (!ValidCard(x.Tarjeta)||repeatedInternalCards.Contains((Clave(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,x.Tarjeta))||
-                    repeatedInternalCards.Contains((Clave(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,null))))ambiguousX.Add(x.Id);
+            if(repeatedInternalKeys.Contains((Autorizacion(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value))&&
+                (!ValidCard(x.Tarjeta)||repeatedInternalCards.Contains((Autorizacion(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,x.Tarjeta))||
+                    repeatedInternalCards.Contains((Autorizacion(x.Autorizacion),x.FechaVenta!.Value.Date,x.Monto!.Value,null))))ambiguousX.Add(x.Id);
         DateTime FechaIndice(ConciliacionExternoMotor x) =>
             (reglasFinanzas ? x.FechaVentaOriginal ?? x.FechaVenta : x.FechaVenta)!.Value.Date;
         var ventana = reglasFinanzas ? (provider == "VISANET" ? rules.VisaToleranciaDias : 2) : 0;
-        var conAutorizacion = valid.Where(x => Clave(x.Autorizacion).Length > 0).ToArray();
-        var auth = conAutorizacion.ToLookup(x => (Clave(x.Autorizacion), FechaIndice(x)));
-        var authAmount = conAutorizacion.ToLookup(x => (Clave(x.Autorizacion), FechaIndice(x), x.Monto!.Value));
-        var pagosPorAutorizacionMonto = payments.ToLookup(p => (Clave(p.Autorizacion), p.FechaNegocio.Date, p.Monto));
+        var conAutorizacion = valid.Where(x => Autorizacion(x.Autorizacion).Length > 0).ToArray();
+        var auth = conAutorizacion.ToLookup(x => (Autorizacion(x.Autorizacion), FechaIndice(x)));
+        var authAmount = conAutorizacion.ToLookup(x => (Autorizacion(x.Autorizacion), FechaIndice(x), x.Monto!.Value));
+        var pagosPorAutorizacionMonto = payments.ToLookup(p => (Autorizacion(p.Autorizacion), p.FechaNegocio.Date, p.Monto));
         var byStore = valid.Where(x => x.IdRestaurante.HasValue && !x.Compartido)
             .ToLookup(x => (x.IdRestaurante!.Value, FechaIndice(x), x.Monto!.Value));
         var shared = valid.Where(x => x.Compartido).ToLookup(x => (FechaIndice(x), x.Monto!.Value));
@@ -88,7 +91,7 @@ internal static class ConciliacionMotor
                 {
                     ct.ThrowIfCancellationRequested();
                     if (usedP.Contains(p.Id) || ambiguousP.Contains(p.Id)) continue;
-                    var clave = Clave(p.Autorizacion);
+                    var clave = Autorizacion(p.Autorizacion);
                     var diaOperacion = reglasFinanzas ? (p.Operacion ?? p.FechaNegocio).Date : p.FechaNegocio.Date;
                     IEnumerable<ConciliacionExternoMotor> candidates;
                     if (provider == "VISANET" && level <= 2 || provider == "CREDOMATIC" && level == 1)
@@ -134,7 +137,9 @@ internal static class ConciliacionMotor
                         }
                         if (provider == "VISANET" && level == 1 && !sameCard) continue;
                         if (provider == "CREDOMATIC" && level == 2 &&
-                            (x.IdRestaurante != p.IdRestaurante || x.Compartido || x.Monto == p.Monto || seconds is null || Math.Abs(seconds.Value) > 3600)) continue;
+                            (x.IdRestaurante != p.IdRestaurante || x.Compartido || x.Monto == p.Monto ||
+                             Math.Abs(x.Monto!.Value - p.Monto) > CredomaticDiferenciaMaxima ||
+                             seconds is null || Math.Abs(seconds.Value) > 3600)) continue;
                         if (level >= 3)
                         {
                             if (FechaIndice(x) != diaOperacion || seconds is null) continue;
