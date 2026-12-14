@@ -10,9 +10,9 @@ using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Infrastructure.Reportes;
 
-internal sealed class ReportesVentasSql(
+internal sealed partial class ReportesVentasSql(
     IFinanceDbConnectionFactory conexiones,
-    ErpInternalApiClient administracion) : IReportesVentas
+    ErpInternalApiClient administracion) : IReportesVentas, ISincronizacionInventario
 {
     private static readonly string[] CatalogosPos = ["restaurantes", "estadosFactura", "tiposPago"];
 
@@ -86,10 +86,10 @@ internal sealed class ReportesVentasSql(
 
     private async Task<IReadOnlyList<T>> ConsultarAsync<T>(
         string procedimiento, string referenciasRuta, string parametroReferencias, string[] catalogos,
-        DynamicParameters parametros, IReadOnlyCollection<int> idsRestaurante, CancellationToken cancellationToken)
+        DynamicParameters parametros, IReadOnlyCollection<int>? idsRestaurante, CancellationToken cancellationToken)
     {
-        var ids = idsRestaurante.Where(id => id > 0).Distinct().ToArray();
-        if (ids.Length == 0)
+        var ids = idsRestaurante?.Where(id => id > 0).Distinct().ToArray();
+        if (ids is { Length: 0 })
             return [];
 
         var referencias = await administracion.GetAsync<JsonObject>(
@@ -97,7 +97,7 @@ internal sealed class ReportesVentasSql(
         if (referencias is null || catalogos.Any(catalogo => referencias[catalogo] is not JsonArray))
             throw new ExternalServiceUnavailableException("Administración no devolvió las referencias del reporte.");
 
-        parametros.Add("idsRestaurante", string.Join(",", ids), DbType.String, size: -1);
+        parametros.Add("idsRestaurante", ids is null ? null : string.Join(",", ids), DbType.String, size: -1);
         parametros.Add(parametroReferencias, referencias.ToJsonString(), DbType.String, size: -1);
 
         await using var conexion = conexiones.CreateConnection();

@@ -26,6 +26,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<IFinanceDbConnectionFactory, SqlFinanceDbConnectionFactory>();
         services.AddScoped<ErpInternalApiClient>();
+        services.AddScoped<IReplicaProductos, ReplicaProductosSql>();
         services.AddScoped<IAuditoriaFinancieraService, AuditoriaConsultasSql>();
         services.AddDbContext<IntegracionContableDbContext>((provider, options) => options.UseSqlServer(
             provider.GetRequiredService<IConfiguration>().GetConnectionString("FinanceDb")));
@@ -38,7 +39,9 @@ public static class DependencyInjection
                 client.BaseAddress = destino;
             client.Timeout = TimeSpan.FromSeconds(90);
         });
-        services.AddScoped<IReportesVentas, ReportesVentasSql>();
+        services.AddScoped<ReportesVentasSql>();
+        services.AddScoped<IReportesVentas>(provider => provider.GetRequiredService<ReportesVentasSql>());
+        services.AddScoped<ISincronizacionInventario>(provider => provider.GetRequiredService<ReportesVentasSql>());
         services.AddScoped<IReportesSobres, ReportesSobresSql>();
         services.AddScoped<IFacturasPos, FacturasPosSql>();
         services.AddScoped<IDashboardVentas, DashboardVentasSql>();
