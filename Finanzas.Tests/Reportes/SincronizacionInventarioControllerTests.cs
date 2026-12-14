@@ -103,6 +103,21 @@ public sealed class SincronizacionInventarioControllerTests
         Assert.Contains(rutas, ruta => ruta.Template == "detalle");
     }
 
+    [Fact]
+    public void ExponeReparacionesYSeguimientoConSusPermisos()
+    {
+        var acciones = typeof(SincronizacionInventarioController).GetMethods();
+        var reparacion = Assert.Single(acciones, metodo => metodo
+            .GetCustomAttributes(typeof(HttpPostAttribute), false).Cast<HttpPostAttribute>()
+            .Any(ruta => ruta.Template == "reparaciones"));
+        var permiso = Assert.Single(reparacion.GetCustomAttributes(typeof(AuthorizeAttribute), false)
+            .Cast<AuthorizeAttribute>());
+        Assert.Equal("inventario.reportes.sincronizacion-inventario.reparar", permiso.Policy);
+        Assert.Contains(acciones.SelectMany(metodo =>
+            metodo.GetCustomAttributes(typeof(HttpGetAttribute), false).Cast<HttpGetAttribute>()),
+            ruta => ruta.Template == "reparaciones/{solicitudId:guid}");
+    }
+
     [Theory]
     [InlineData(67, true)]
     [InlineData(68, false)]
@@ -133,6 +148,35 @@ public sealed class SincronizacionInventarioControllerTests
         Assert.Equal(consulta, detalle.Consulta);
     }
 
+    [Fact]
+    public async Task RepararYConsultarSeguimientoConservaSolicitudUsuarioYAlcance()
+    {
+        using var http = new HttpClient(new RestaurantesInventario()) { BaseAddress = new Uri("https://erp.example.invalid") };
+        var alcance = new ErpRestaurantesAutorizados(new ClienteErp(http));
+        var controlador = Crear(new Reporte([]));
+        controlador.Request.Headers.Authorization = "Bearer sesion-de-prueba";
+        var solicitud = new ConciliacionRepararRequest(Guid.NewGuid(), "Revisado en conciliación", [new(41, new string('A', 64))]);
+        var registro = new ConciliacionReparacionResultado(7, 41, 13, "DESCARGA_VENTA", "ENCOLADO", null);
+        var servicio = new DetalleConsultado(null) { Reparaciones = [registro] };
+
+        var duplicada = solicitud with { Facturas = [solicitud.Facturas[0], solicitud.Facturas[0]] };
+        Assert.IsType<BadRequestObjectResult>((await controlador.Reparar(duplicada, servicio, alcance, default)).Result);
+        Assert.Null(servicio.Reparacion);
+
+        var reparacion = Assert.IsType<ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>>(
+            Assert.IsType<OkObjectResult>((await controlador.Reparar(solicitud, servicio, alcance, default)).Result).Value);
+        Assert.Equal(registro, Assert.Single(reparacion.Data!));
+        Assert.Equal(solicitud, servicio.Reparacion);
+        Assert.Equal(7, servicio.Usuario);
+        Assert.Equal(new[] { 67 }, servicio.Restaurantes);
+
+        var seguimiento = Assert.IsType<ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>>(
+            Assert.IsType<OkObjectResult>((await controlador.Seguimiento(solicitud.SolicitudId, servicio, alcance, default)).Result).Value);
+        Assert.Equal(registro, Assert.Single(seguimiento.Data!));
+        Assert.Equal(solicitud.SolicitudId, servicio.SolicitudSeguimiento);
+        Assert.Equal(new[] { 67 }, servicio.Restaurantes);
+    }
+
     private sealed class RestaurantesInventario : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -152,15 +196,37 @@ public sealed class SincronizacionInventarioControllerTests
         public HttpClient CreateClient(string name) => http;
     }
 
-    private sealed class DetalleConsultado(ConciliacionFacturaDetalle fila) : IConciliacionInventarioDetalle
+    private sealed class DetalleConsultado(ConciliacionFacturaDetalle? fila) : IConciliacionInventarioDetalle
     {
         public ConsultaConciliacionInventario? Consulta { get; private set; }
+        public ConciliacionRepararRequest? Reparacion { get; private set; }
+        public int Usuario { get; private set; }
+        public IReadOnlyCollection<int>? Restaurantes { get; private set; }
+        public Guid SolicitudSeguimiento { get; private set; }
+        public IReadOnlyList<ConciliacionReparacionResultado> Reparaciones { get; init; } = [];
 
         public Task<IReadOnlyList<ConciliacionFacturaDetalle>> ConsultarDetalleAsync(
             ConsultaConciliacionInventario consulta, CancellationToken ct)
         {
             Consulta = consulta;
-            return Task.FromResult<IReadOnlyList<ConciliacionFacturaDetalle>>([fila]);
+            return Task.FromResult<IReadOnlyList<ConciliacionFacturaDetalle>>(fila is null ? [] : [fila]);
+        }
+
+        public Task<IReadOnlyList<ConciliacionReparacionResultado>> RepararAsync(
+            ConciliacionRepararRequest solicitud, int idUsuario, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct)
+        {
+            Reparacion = solicitud;
+            Usuario = idUsuario;
+            Restaurantes = idsPermitidos;
+            return Task.FromResult(Reparaciones);
+        }
+
+        public Task<IReadOnlyList<ConciliacionReparacionResultado>> ConsultarReparacionesAsync(
+            Guid solicitudId, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct)
+        {
+            SolicitudSeguimiento = solicitudId;
+            Restaurantes = idsPermitidos;
+            return Task.FromResult(Reparaciones);
         }
     }
 
