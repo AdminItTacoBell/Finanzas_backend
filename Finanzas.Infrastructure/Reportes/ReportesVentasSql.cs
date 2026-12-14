@@ -12,7 +12,8 @@ namespace Finanzas.Infrastructure.Reportes;
 
 internal sealed partial class ReportesVentasSql(
     IFinanceDbConnectionFactory conexiones,
-    ErpInternalApiClient administracion) : IReportesVentas, ISincronizacionInventario, IResumenVentasInventario
+    ErpInternalApiClient administracion) : IReportesVentas, ISincronizacionInventario, IResumenVentasInventario,
+        IConciliacionInventarioDetalle
 {
     private static readonly string[] CatalogosPos = ["restaurantes", "estadosFactura", "tiposPago"];
 
