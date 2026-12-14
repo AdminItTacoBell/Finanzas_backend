@@ -6,21 +6,22 @@ namespace Finanzas.Api.Security;
 
 public sealed class ErpRestaurantesAutorizados(IHttpClientFactory clientes)
 {
-    public async Task<int[]> ObtenerAsync(int? idPais, string autorizacion, CancellationToken ct, bool permitirSinPais = false)
+    public async Task<int[]> ObtenerAsync(int? idPais, string autorizacion, CancellationToken ct,
+        bool permitirSinPais = false, string modulo = "FINANZAS")
     {
-        var tiendas = await ObtenerOpcionesAsync(idPais, autorizacion, ct, permitirSinPais);
+        var tiendas = await ObtenerOpcionesAsync(idPais, autorizacion, ct, permitirSinPais, modulo);
         return tiendas.Select(tienda => tienda.Value).Distinct().ToArray();
     }
 
     internal async Task<OpcionRestaurante[]> ObtenerOpcionesAsync(int? idPais, string autorizacion, CancellationToken ct,
-        bool permitirSinPais = false)
+        bool permitirSinPais = false, string modulo = "FINANZAS")
     {
         if (idPais is <= 0 || (idPais is null && !permitirSinPais))
             return [];
 
         try
         {
-            var ruta = "api/finanzas/usuario-restaurante/restaurantes/select?modulo=FINANZAS";
+            var ruta = $"api/finanzas/usuario-restaurante/restaurantes/select?modulo={Uri.EscapeDataString(modulo)}";
             if (idPais.HasValue)
                 ruta += $"&idPais={idPais.Value}";
             using var solicitud = new HttpRequestMessage(HttpMethod.Get, ruta);

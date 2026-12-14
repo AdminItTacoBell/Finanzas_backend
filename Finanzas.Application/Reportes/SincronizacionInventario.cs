@@ -56,3 +56,18 @@ public interface ISincronizacionInventario
     Task<IReadOnlyList<SincronizacionInventarioFila>> ConsultarSincronizacionAsync(
         DateOnly desde, DateOnly hasta, IReadOnlyCollection<int>? idsRestaurante, CancellationToken ct);
 }
+
+public sealed record ConciliacionReferenciaFactura(string NoFactura, string Serie);
+
+public sealed record ConsultaConciliacionInventario(int IdRestaurante, DateTime Fecha,
+    IReadOnlyList<ConciliacionReferenciaFactura>? Referencias = null);
+
+public sealed record ConciliacionFacturaDetalle(long IdFactura, int IdRestaurante, string NoFactura, string Serie,
+    DateTime? Fecha, DateTime? BussinesDay, decimal MontoTotal, bool Estado, bool Anulada,
+    string VersionOrigen, string OperacionesJson);
+
+public interface IConciliacionInventarioDetalle
+{
+    Task<IReadOnlyList<ConciliacionFacturaDetalle>> ConsultarDetalleAsync(
+        ConsultaConciliacionInventario consulta, CancellationToken ct);
+}
