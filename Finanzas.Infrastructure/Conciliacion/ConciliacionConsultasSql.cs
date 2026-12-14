@@ -21,6 +21,7 @@ internal sealed partial class ConciliacionConsultasSql(IFinanceDbConnectionFacto
     : IConciliacionConsultas, IConciliacionGestion, IConciliacionRecepcion, IConciliacionProcesamiento
 {
     private const string Portal = "finanzas.ConciliacionVentasPortal";
+    private const string CoincidenciasCredomatic = "finanzas.ConciliacionCredomaticCoincidencias";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string[] Catalogos =
         ["paises", "usuarios", "departamentos", "municipios", "estadosFactura", "tiposPago", "destinos", "restaurantes", "puntosVenta"];
@@ -77,6 +78,18 @@ internal sealed partial class ConciliacionConsultasSql(IFinanceDbConnectionFacto
 
     public async Task<ConciliacionTablaResponse> VistaAsync(int id, string vista, int? idRestaurante, AlcanceConciliacion alcance, CancellationToken ct)
     {
+        if (vista == "COINCIDENCIAS_CREDOMATIC")
+        {
+            if (alcance.Desde is null || alcance.Desde.Value.Date != alcance.Hasta?.Date || idRestaurante is null or <= 0)
+                throw new InvalidOperationException("Selecciona un restaurante y un día de negocio.");
+            var tamano = Math.Min(alcance.PageSize, 100);
+            var (coincidencias, cantidad, campos) = await EjecutarLecturaAsync(CoincidenciasCredomatic,
+                [.. ParametrosAlcance(alcance), P("@IdConciliacion", id), P("@IdRestaurante", idRestaurante),
+                    P("@Dia", alcance.Desde.Value.Date), P("@Consolidado", alcance.Consolidado),
+                    P("@Page", alcance.Page), P("@PageSize", tamano)], ct, esVista: true);
+            return new(coincidencias, alcance.Page, tamano, cantidad, TotalPaginas(cantidad, tamano), campos);
+        }
+
         var busqueda = alcance.Buscar?.Trim();
         if (busqueda?.Length > 200)
             throw new InvalidOperationException("La búsqueda admite hasta 200 caracteres.");
@@ -110,7 +123,7 @@ internal sealed partial class ConciliacionConsultasSql(IFinanceDbConnectionFacto
         comando.CommandTimeout = tiempoMaximo ?? (esVista ? 60 : 30);
         foreach (var parametro in parametros)
             comando.Parameters.Add(parametro);
-        if (procedimiento is not ("finanzas.ConciliacionVentasConsolidar" or "finanzas.ConciliacionVentasGuardarNormalizado"))
+        if (procedimiento is not ("finanzas.ConciliacionVentasConsolidar" or "finanzas.ConciliacionVentasGuardarNormalizado" or CoincidenciasCredomatic))
             comando.Parameters.Add(new SqlParameter("@ReferenciasConciliacionJson", SqlDbType.NVarChar, -1) { Value = await ObtenerReferenciasAsync(ct) });
         try
         {
@@ -195,6 +208,10 @@ internal sealed partial class ConciliacionConsultasSql(IFinanceDbConnectionFacto
         ["tipoPendiente"]="Tipo",["explicacion"]="Explicación",["tipoPartida"]="Partida",
         ["pagadas"]="Pagadas",["montoPagado"]="Monto pagado",["pendientes"]="Pendientes",["montoPendiente"]="Monto pendiente",
         ["enEspera"]="En espera / tránsito",["montoEspera"]="Monto en espera / tránsito",["tasaPagado"]="% pagado",
+        ["facturas"]="Facturas y POS", ["operacionPos"]="Fecha y hora POS", ["operacionBanco"]="Fecha y hora Credomatic",
+        ["tiendaCobroId"]="Restaurante del cobro", ["terminalPos"]="Terminal POS", ["terminalBanco"]="Terminal Credomatic",
+        ["destinoPos"]="Destino de la venta", ["fechaPago"]="Fecha de pago", ["cortePublicado"]="Corte publicado",
+        ["diferenciaMinutos"]="Minutos de diferencia", ["coincidenciasDelCobro"]="Coincidencias del cobro en la consulta",
     };
 
     private static List<ConciliacionColumna> DescribeReport(DbDataReader reader)

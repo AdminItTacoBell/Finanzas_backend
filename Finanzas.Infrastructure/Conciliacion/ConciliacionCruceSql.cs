@@ -38,7 +38,7 @@ internal sealed partial class ConciliacionConsultasSql
                 iva = _reglas.TasaIva, retencion = _reglas.TasaRetencion, visaSoloAutorizacion=true,
                 perfilCruce = "MD_FINANZAS_20261130", visaDias = _reglas.VisaToleranciaDias, fechaCruce="DIA_NEGOCIO_FACTURA_POR_IDENTIDAD_UNICA", alcance="SOLO_DIA_NEGOCIO", duplicados="IDENTIDAD_COMPUESTA_REVISION_SIN_ELIMINAR", visaMinutos = _reglas.VisaToleranciaMinutos,
                 visaSinAutorizacion = _reglas.VisaCruceSinAutorizacionHabilitado, cobroPosteriorMinutos = _reglas.VisaCobroPosteriorMinutos,
-                credomaticDias = 2, montoDifiereMinutos = 60, credomaticMinutos = 30,
+                credomaticDias = 2, montoDifiereMinutos = 60, montoDifiereMaximo = ConciliacionMotor.CredomaticDiferenciaMaxima, credomaticMinutos = 30,
                 cobertura = "MD_VISA_ULTIMA_VENTA_GLOBAL_CREDOMATIC_DOCUMENTOS", diasTransitoCredomatic=Math.Max(1,_reglas.CredomaticDiasTransito),
                 visaCobroPosteriorTodas = true,
                 observacionIntentoVisaMinutos=15, correccionPos = false }, Json));

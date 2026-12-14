@@ -178,6 +178,24 @@ public sealed class ConciliacionMotorTests
     }
     [Fact] public void CredomaticMontoDifiere_NoCruzaOtraTienda()
         => Assert.Empty(ConciliacionMotor.Cruzar("CREDOMATIC", [P(amount: 100)], [X(amount: 500, store: 2)]).Parejas);
+
+    [Theory]
+    [InlineData(0.99, true)]
+    [InlineData(1.00, true)]
+    [InlineData(1.01, false)]
+    [InlineData(-1.01, false)]
+    public void CredomaticMontoDifiere_RespetaElQuetzalDeTolerancia(decimal diferencia, bool coincide)
+    {
+        var resultado = ConciliacionMotor.Cruzar("CREDOMATIC", [P(amount: 100, card: null)],
+            [X(amount: 100 + diferencia, card: null, minutes: 59)], reglasFinanzas: true);
+        Assert.Equal(coincide, resultado.Parejas.Count == 1);
+    }
+
+    [Fact] public void CredomaticGuionNoCuentaComoAutorizacion()
+    {
+        var resultado = ConciliacionMotor.Cruzar("CREDOMATIC", [P(auth: "-")], [X(auth: "-", store: 2)], reglasFinanzas: true);
+        Assert.Empty(resultado.Parejas);
+    }
     [Theory] [InlineData(true, 1)] [InlineData(false, 0)]
     public void SharedDelivery_ExigeDestinoReal(bool delivery, int expected)
         => Assert.Equal(expected, ConciliacionMotor.Cruzar("CREDOMATIC", [P(auth: null, delivery: delivery)], [X(shared: true, store: null, minutes: 20)]).Parejas.Count);
