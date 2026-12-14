@@ -12,7 +12,7 @@ namespace Finanzas.Infrastructure.Reportes;
 
 internal sealed partial class ReportesVentasSql(
     IFinanceDbConnectionFactory conexiones,
-    ErpInternalApiClient administracion) : IReportesVentas, ISincronizacionInventario
+    ErpInternalApiClient administracion) : IReportesVentas, ISincronizacionInventario, IResumenVentasInventario
 {
     private static readonly string[] CatalogosPos = ["restaurantes", "estadosFactura", "tiposPago"];
 
@@ -49,6 +49,16 @@ internal sealed partial class ReportesVentasSql(
     public Task<IReadOnlyList<VentaTarjetaReporteFila>> ConsultarTarjetaCreditoAsync(DateOnly desde, DateOnly hasta,
         IReadOnlyCollection<int> idsRestaurante, CancellationToken cancellationToken) =>
         ConsultarPosAsync<VentaTarjetaReporteFila>("GetReporteVentasTarjetaCreditoApi", ParametrosRango(desde, hasta), idsRestaurante, cancellationToken);
+
+    public Task<IReadOnlyList<ResumenVentasInventarioFila>> ConsultarResumenInventarioAsync(
+        DateOnly desde, DateOnly hasta, int idPais, IReadOnlyCollection<int> idsRestaurante, CancellationToken ct)
+    {
+        var parametros = ParametrosRango(desde, hasta);
+        parametros.Add("idPais", idPais, DbType.Int32);
+        return ConsultarAsync<ResumenVentasInventarioFila>("finanzas.GetReporteResumenVentasInventarioApi",
+            $"catalogo-recepcion-pos?idPais={idPais.ToString(CultureInfo.InvariantCulture)}", "ReferenciasVentasJson",
+            ["restaurantes", "estadosFactura"], parametros, idsRestaurante, ct);
+    }
 
     public async Task<IReadOnlyList<VentaVoucherReporteFila>> ConsultarVoucherAsync(DateOnly desde, DateOnly hasta,
         IReadOnlyCollection<int> idsRestaurante, CancellationToken cancellationToken)

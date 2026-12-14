@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<ReportesVentasSql>();
         services.AddScoped<IReportesVentas>(provider => provider.GetRequiredService<ReportesVentasSql>());
         services.AddScoped<ISincronizacionInventario>(provider => provider.GetRequiredService<ReportesVentasSql>());
+        services.AddScoped<IResumenVentasInventario>(provider => provider.GetRequiredService<ReportesVentasSql>());
         services.AddScoped<IReportesSobres, ReportesSobresSql>();
         services.AddScoped<IFacturasPos, FacturasPosSql>();
         services.AddScoped<IDashboardVentas, DashboardVentasSql>();

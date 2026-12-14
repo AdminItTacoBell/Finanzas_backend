@@ -3,6 +3,7 @@ using Finanzas.Application.Common;
 using Finanzas.Application.Reportes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 
 namespace Finanzas.Api.Controllers.Internal;
 
@@ -12,6 +13,28 @@ namespace Finanzas.Api.Controllers.Internal;
 public sealed class ReportesInternalController(IReportesVentas reportes) : ControllerBase
 {
     private static readonly DateOnly PrimeraFechaSql = new(1753, 1, 1);
+
+    [HttpPost("resumen-ventas-inventario")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ResumenVentasInventarioFila>>>> ConsultarResumenInventario(
+        [FromBody] ConsultaResumenInventario entrada, [FromServices] IResumenVentasInventario resumen, CancellationToken ct)
+    {
+        if (entrada.Desde < PrimeraFechaSql || entrada.Hasta < entrada.Desde || entrada.Hasta == DateOnly.MaxValue
+            || entrada.IdPais <= 0 || entrada.IdsRestaurante is not { Length: > 0 } || !AlcanceValido(entrada.IdsRestaurante))
+            return BadRequest(ApiResponse<object>.Fail("Indica fechas, país y restaurantes válidos."));
+
+        try
+        {
+            var datos = await resumen.ConsultarResumenInventarioAsync(
+                entrada.Desde, entrada.Hasta, entrada.IdPais, entrada.IdsRestaurante, ct);
+            return Ok(ApiResponse<IReadOnlyList<ResumenVentasInventarioFila>>.Ok(datos));
+        }
+        catch (SqlException ex) when (ex.Number is >= 52160 and <= 52165)
+        {
+            return BadRequest(ApiResponse<object>.Fail(ex.Message));
+        }
+    }
+
+    public sealed record ConsultaResumenInventario(DateOnly Desde, DateOnly Hasta, int IdPais, int[] IdsRestaurante);
 
     [HttpPost("depositos")]
     public Task<ActionResult<ApiResponse<IReadOnlyList<DepositoReporteFila>>>> ConsultarDepositos(
