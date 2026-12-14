@@ -66,8 +66,22 @@ public sealed record ConciliacionFacturaDetalle(long IdFactura, int IdRestaurant
     DateTime? Fecha, DateTime? BussinesDay, decimal MontoTotal, bool Estado, bool Anulada,
     string VersionOrigen, string OperacionesJson);
 
+public sealed record ConciliacionRepararItem(long IdFactura, string VersionEsperada);
+
+public sealed record ConciliacionRepararRequest(Guid SolicitudId, string Motivo,
+    IReadOnlyList<ConciliacionRepararItem> Facturas);
+
+public sealed record ConciliacionReparacionResultado(long? IdReparacion, long IdFactura, long? IdFacturaInventarioSync,
+    string? Operacion, string Estado, string? UltimoError);
+
 public interface IConciliacionInventarioDetalle
 {
     Task<IReadOnlyList<ConciliacionFacturaDetalle>> ConsultarDetalleAsync(
         ConsultaConciliacionInventario consulta, CancellationToken ct);
+
+    Task<IReadOnlyList<ConciliacionReparacionResultado>> RepararAsync(
+        ConciliacionRepararRequest solicitud, int idUsuario, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct);
+
+    Task<IReadOnlyList<ConciliacionReparacionResultado>> ConsultarReparacionesAsync(
+        Guid solicitudId, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct);
 }

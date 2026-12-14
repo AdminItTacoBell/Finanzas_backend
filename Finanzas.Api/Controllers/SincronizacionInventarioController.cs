@@ -15,6 +15,7 @@ namespace Finanzas.Api.Controllers;
 public sealed class SincronizacionInventarioController(ISincronizacionInventario reporte) : ControllerBase
 {
     internal const string PermisoVer = "inventario.reportes.sincronizacion-inventario.ver";
+    internal const string PermisoReparar = "inventario.reportes.sincronizacion-inventario.reparar";
 
     [HttpPost("detalle")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<ConciliacionFacturaDetalle>>>> Detalle(
@@ -23,8 +24,7 @@ public sealed class SincronizacionInventarioController(ISincronizacionInventario
         [FromServices] ErpRestaurantesAutorizados alcance,
         CancellationToken ct)
     {
-        var usuario = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!int.TryParse(usuario, out var idUsuario) || idUsuario <= 0)
+        if (UsuarioActual() is null)
             return Unauthorized(ApiResponse<IReadOnlyList<ConciliacionFacturaDetalle>>.Fail("Sesión no válida."));
 
         if (consulta.IdRestaurante <= 0 || consulta.Fecha == default ||
@@ -32,8 +32,7 @@ public sealed class SincronizacionInventarioController(ISincronizacionInventario
             return BadRequest(ApiResponse<IReadOnlyList<ConciliacionFacturaDetalle>>.Fail(
                 "Indica un restaurante y una fecha válidos."));
 
-        var idsPermitidos = await alcance.ObtenerAsync(null, Request.Headers.Authorization.ToString(), ct,
-            permitirSinPais: true, modulo: "INVENTARIO");
+        var idsPermitidos = await ObtenerAlcanceAsync(alcance, ct);
         if (!idsPermitidos.Contains(consulta.IdRestaurante))
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<IReadOnlyList<ConciliacionFacturaDetalle>>.Fail("El restaurante no está asignado a tu usuario."));
@@ -49,6 +48,62 @@ public sealed class SincronizacionInventarioController(ISincronizacionInventario
                 "La consulta supera las 10,000 facturas. Reduce las referencias e intenta de nuevo."));
         }
     }
+
+    [HttpPost("reparaciones")]
+    [Authorize(Policy = PermisoReparar)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>>> Reparar(
+        ConciliacionRepararRequest solicitud,
+        [FromServices] IConciliacionInventarioDetalle conciliacion,
+        [FromServices] ErpRestaurantesAutorizados alcance,
+        CancellationToken ct)
+    {
+        if (UsuarioActual() is not { } idUsuario)
+            return Unauthorized(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Fail("Sesión no válida."));
+
+        if (solicitud.SolicitudId == Guid.Empty || solicitud.Motivo is not { Length: <= 500 }
+            || solicitud.Motivo.Trim().Length < 5 || solicitud.Facturas is not { Count: > 0 and <= 100 }
+            || solicitud.Facturas.Any(factura => factura is null || factura.IdFactura <= 0 || factura.VersionEsperada?.Length != 64)
+            || solicitud.Facturas.Select(factura => factura.IdFactura).Distinct().Count() != solicitud.Facturas.Count)
+            return BadRequest(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Fail(
+                "Selecciona hasta 100 facturas válidas y escribe el motivo."));
+
+        var idsPermitidos = await ObtenerAlcanceAsync(alcance, ct);
+        if (idsPermitidos.Length == 0)
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Fail(
+                "Tu usuario no tiene restaurantes asignados para esta operación."));
+
+        var resultados = await conciliacion.RepararAsync(solicitud, idUsuario, idsPermitidos, ct);
+        return Ok(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Ok(resultados, "Solicitudes evaluadas."));
+    }
+
+    [HttpGet("reparaciones/{solicitudId:guid}")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>>> Seguimiento(
+        Guid solicitudId,
+        [FromServices] IConciliacionInventarioDetalle conciliacion,
+        [FromServices] ErpRestaurantesAutorizados alcance,
+        CancellationToken ct)
+    {
+        if (UsuarioActual() is null)
+            return Unauthorized(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Fail("Sesión no válida."));
+
+        if (solicitudId == Guid.Empty)
+            return BadRequest(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Fail("Indica una solicitud válida."));
+
+        var idsPermitidos = await ObtenerAlcanceAsync(alcance, ct);
+        var resultados = idsPermitidos.Length == 0
+            ? []
+            : await conciliacion.ConsultarReparacionesAsync(solicitudId, idsPermitidos, ct);
+        return Ok(ApiResponse<IReadOnlyList<ConciliacionReparacionResultado>>.Ok(resultados, "Seguimiento consultado."));
+    }
+
+    private int? UsuarioActual()
+    {
+        var usuario = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        return int.TryParse(usuario, out var idUsuario) && idUsuario > 0 ? idUsuario : null;
+    }
+
+    private Task<int[]> ObtenerAlcanceAsync(ErpRestaurantesAutorizados alcance, CancellationToken ct) =>
+        alcance.ObtenerAsync(null, Request.Headers.Authorization.ToString(), ct, permitirSinPais: true, modulo: "INVENTARIO");
 
     [HttpGet]
     public async Task<ActionResult<ApiResponse<SincronizacionInventarioResponse>>> Obtener(

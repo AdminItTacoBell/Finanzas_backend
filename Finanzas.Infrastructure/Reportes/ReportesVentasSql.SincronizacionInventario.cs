@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Text.Json;
 using Dapper;
 using Finanzas.Application.Common;
@@ -21,19 +22,70 @@ internal sealed partial class ReportesVentasSql
             DbType.String, size: -1);
 
         await using var conexion = conexiones.CreateConnection();
+        var filas = await ConsultarSincronizacionSqlAsync<FilaDetalleSincronizacionSql>(conexion,
+            "finanzas.GetConciliacionInventarioFacturas", parametros, ct);
+        return filas.Select(fila => new ConciliacionFacturaDetalle(fila.IdFactura, fila.IdRestaurante,
+            fila.NoFactura, fila.Serie ?? "", fila.Fecha, fila.BussinesDay, fila.MontoTotal,
+            fila.Estado, fila.Anulada, fila.VersionOrigen, fila.OperacionesJson ?? "[]")).ToArray();
+    }
+
+    public async Task<IReadOnlyList<ConciliacionReparacionResultado>> RepararAsync(
+        ConciliacionRepararRequest solicitud, int idUsuario, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct)
+    {
+        var resultados = new List<ConciliacionReparacionResultado>(solicitud.Facturas.Count);
+        await using var conexion = conexiones.CreateConnection();
+        foreach (var factura in solicitud.Facturas)
+        {
+            var parametros = ParametrosSolicitud(solicitud.SolicitudId, idsPermitidos);
+            parametros.Add("idFactura", factura.IdFactura, DbType.Int64);
+            parametros.Add("versionEsperada", factura.VersionEsperada, DbType.AnsiString, size: 64);
+            parametros.Add("usuario", idUsuario, DbType.Int32);
+            parametros.Add("motivo", solicitud.Motivo, DbType.String, size: 500);
+            try
+            {
+                var filas = await ConsultarSincronizacionSqlAsync<FilaReparacionSql>(conexion,
+                    "finanzas.SolicitarConciliacionInventarioReparacion", parametros, ct);
+                resultados.AddRange(filas.Select(fila => fila.AlContrato()));
+            }
+            catch (SqlException ex) when (ex.Number is 52102 or 52103 or 52104 or 52105 or 52106 or 52107 or 52110)
+            {
+                resultados.Add(new(null, factura.IdFactura, null, null, "RECHAZADO", ex.Message));
+            }
+        }
+
+        return resultados;
+    }
+
+    public async Task<IReadOnlyList<ConciliacionReparacionResultado>> ConsultarReparacionesAsync(
+        Guid solicitudId, IReadOnlyCollection<int> idsPermitidos, CancellationToken ct)
+    {
+        await using var conexion = conexiones.CreateConnection();
+        var filas = await ConsultarSincronizacionSqlAsync<FilaReparacionSql>(conexion,
+            "finanzas.GetConciliacionInventarioReparaciones", ParametrosSolicitud(solicitudId, idsPermitidos), ct);
+        return filas.Select(fila => fila.AlContrato()).ToArray();
+    }
+
+    private static DynamicParameters ParametrosSolicitud(Guid solicitudId, IReadOnlyCollection<int> idsPermitidos)
+    {
+        var parametros = new DynamicParameters();
+        parametros.Add("solicitudId", solicitudId, DbType.Guid);
+        parametros.Add("idsPermitidos", string.Join(",", idsPermitidos), DbType.String, size: -1);
+        return parametros;
+    }
+
+    private static async Task<IEnumerable<T>> ConsultarSincronizacionSqlAsync<T>(DbConnection conexion,
+        string procedimiento, DynamicParameters parametros, CancellationToken ct)
+    {
         try
         {
-            var filas = await conexion.QueryAsync<FilaDetalleSincronizacionSql>(new CommandDefinition(
-                "finanzas.GetConciliacionInventarioFacturas", parametros, commandType: CommandType.StoredProcedure,
+            return await conexion.QueryAsync<T>(new CommandDefinition(
+                procedimiento, parametros, commandType: CommandType.StoredProcedure,
                 commandTimeout: 180, cancellationToken: ct));
-            return filas.Select(fila => new ConciliacionFacturaDetalle(fila.IdFactura, fila.IdRestaurante,
-                fila.NoFactura, fila.Serie ?? "", fila.Fecha, fila.BussinesDay, fila.MontoTotal,
-                fila.Estado, fila.Anulada, fila.VersionOrigen, fila.OperacionesJson ?? "[]")).ToArray();
         }
         catch (SqlException ex) when (ex.Number is 2812 or -2)
         {
             throw new ExternalServiceUnavailableException(
-                "El detalle de sincronización de Inventario no está disponible temporalmente.", ex);
+                "El servicio de sincronización de Inventario no está disponible temporalmente.", ex);
         }
     }
 
@@ -60,6 +112,19 @@ internal sealed partial class ReportesVentasSql
         public bool Anulada { get; init; }
         public string VersionOrigen { get; init; } = "";
         public string? OperacionesJson { get; init; }
+    }
+
+    private sealed class FilaReparacionSql
+    {
+        public long IdReparacion { get; init; }
+        public long IdFactura { get; init; }
+        public long? IdFacturaInventarioSync { get; init; }
+        public string? Operacion { get; init; }
+        public string Estado { get; init; } = "";
+        public string? UltimoError { get; init; }
+
+        public ConciliacionReparacionResultado AlContrato() =>
+            new(IdReparacion, IdFactura, IdFacturaInventarioSync, Operacion, Estado, UltimoError);
     }
 
     private sealed record FilaSincronizacionSql(
