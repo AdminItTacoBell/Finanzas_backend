@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Data.Common;
 using System.Diagnostics;
 using Finanzas.Application.Common;
@@ -51,28 +52,20 @@ internal sealed partial class ConciliacionConsultasSql
     internal static async Task EscribirLibroAsync(Stream stream,ConciliacionResponse cut,AlcanceConciliacion scope,
         IReadOnlyDictionary<string,string> notas,IAsyncEnumerable<(string View,DbDataReader Reader)> datos,CancellationToken ct)
     {
-        using(var book=SpreadsheetDocument.Create(stream,SpreadsheetDocumentType.Workbook,true))
+        using(var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {
-            var workbook=book.AddWorkbookPart();workbook.Workbook=new Workbook(new Sheets());
-            var styles=workbook.AddNewPart<WorkbookStylesPart>();styles.Stylesheet=ExcelStyles(cut.Moneda);styles.Stylesheet.Save();
-            uint sheetId=0;
             var definitions=ExportSheets(cut.Proveedor);
-            var parts=new Dictionary<string,WorksheetPart>();
+            var rutas = EscribirEstructuraLibro(zip, definitions, cut.Moneda);
             var ranges=new Dictionary<string,ExportRange>();
-            // Pestañas en el orden de Finanzas; escribir primero el detalle para acotar las fórmulas.
-            foreach(var definition in definitions)
-            {
-                var part=workbook.AddNewPart<WorksheetPart>();parts.Add(definition.View,part);
-                workbook.Workbook.GetFirstChild<Sheets>()!.Append(new Sheet{Id=workbook.GetIdOfPart(part),SheetId=++sheetId,Name=definition.Sheet});
-            }
             var hojas = definitions.ToDictionary(d => d.View);
             await foreach(var (vista,reader) in datos)
             {
                 ct.ThrowIfCancellationRequested();
                 var definition = hojas[vista];
                 var columns=ExportColumns(definition.View,cut.Proveedor,DescribeReport(reader));
-                var part=parts[definition.View];
-                using var writer=OpenXmlWriter.Create(part);
+                // Comprimir cada hoja al escribirla para que el paquete no retenga el XML del mes en memoria.
+                using var salida = zip.CreateEntry(rutas[vista], CompressionLevel.Fastest).Open();
+                using var writer = OpenXmlWriter.Create(salida);
                 if(definition.View=="DIARIO")
                 {
                     await WriteDailyMatrixAsync(writer,reader,cut,ct,ranges,scope.Consolidado);
@@ -133,8 +126,40 @@ internal sealed partial class ConciliacionConsultasSql
                 if(columns.Length>0)writer.WriteElement(new AutoFilter{Reference=$"A4:{ExcelColumn(columns.Length-1)}{Math.Max(4,lastDataRow)}"});
                 writer.WriteEndElement();
             }
-            workbook.Workbook.CalculationProperties=new CalculationProperties{FullCalculationOnLoad=true,ForceFullCalculation=true};workbook.Workbook.Save();
         }
+    }
+
+    private static Dictionary<string, string> EscribirEstructuraLibro(ZipArchive destino,
+        IReadOnlyList<(string View, string Sheet)> hojas, string moneda)
+    {
+        // Open XML genera las relaciones, los estilos y el orden de pestañas sin cargar las filas.
+        using var estructura = new MemoryStream();
+        var rutas = new Dictionary<string, string>();
+        using (var libro = SpreadsheetDocument.Create(estructura, SpreadsheetDocumentType.Workbook))
+        {
+            var parte = libro.AddWorkbookPart();
+            var pestañas = new Sheets();
+            parte.Workbook = new Workbook(pestañas,
+                new CalculationProperties { FullCalculationOnLoad = true, ForceFullCalculation = true });
+            parte.AddNewPart<WorkbookStylesPart>().Stylesheet = ExcelStyles(moneda);
+            uint id = 0;
+            foreach (var (vista, nombre) in hojas)
+            {
+                var hoja = parte.AddNewPart<WorksheetPart>();
+                rutas.Add(vista, hoja.Uri.OriginalString.TrimStart('/'));
+                pestañas.Append(new Sheet { Id = parte.GetIdOfPart(hoja), SheetId = ++id, Name = nombre });
+            }
+        }
+
+        using var plantilla = new ZipArchive(estructura, ZipArchiveMode.Read);
+        foreach (var entrada in plantilla.Entries)
+        {
+            if (rutas.ContainsValue(entrada.FullName)) continue;
+            using var origen = entrada.Open();
+            using var copia = destino.CreateEntry(entrada.FullName).Open();
+            origen.CopyTo(copia);
+        }
+        return rutas;
     }
 
     private static void WriteRow(OpenXmlWriter writer,uint row,IEnumerable<Cell> cells)
